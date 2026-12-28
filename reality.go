@@ -81,7 +81,7 @@ func (i Entry) siteCertificate() (tls.Certificate, error) {
 			return cert, err
 		}
 	}
-	if err = cert.Leaf.VerifyHostname(i.Reality.Domain); err != nil {
+	if err = cert.Leaf.VerifyHostname(i.domain()); err != nil {
 		return cert, err
 	}
 	now := time.Now()

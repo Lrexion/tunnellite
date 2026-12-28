@@ -35,6 +35,8 @@ type Exit struct {
 	Password string `json:"password,omitempty"`
 }
 type Entry struct {
+	Protocol   string   `json:"protocol,omitempty"`
+	Domain     string   `json:"domain,omitempty"`
 	Reality    *Reality `json:"reality,omitempty"`
 	ID         string   `json:"id"`
 	Network    string   `json:"network,omitempty"`
@@ -187,19 +189,15 @@ func compileSites(c Config, ports map[string]int) (obj, error) {
 		if !permits(x.Network, i.Network) {
 			return nil, errors.New("入口所选数据类型超过出口授权或能力")
 		}
-		if i.Reality != nil {
-			port := ports[i.ID]
-			if port == 0 {
-				port = 443
-			} // placeholder for preview and offline check only
-			inbound, err := i.realityInbound(port)
-			if err != nil {
-				return nil, err
-			}
-			ins = append(ins, inbound)
-		} else {
-			ins = append(ins, obj{"type": "trojan", "tag": "in-" + i.ID, "listen": a.String(), "listen_port": i.Port, "users": []obj{{"name": i.ID, "password": i.Password}}, "tls": obj{"enabled": true, "certificate_path": i.Cert, "key_path": i.Key}})
+		port := ports[i.ID]
+		if port == 0 {
+			port = 443
 		}
+		inbound, err := i.inbound(port)
+		if err != nil {
+			return nil, err
+		}
+		ins = append(ins, inbound)
 		tags := []string{"in-" + i.ID}
 		rule := obj{"inbound": tags, "network": allowed, "action": "route", "outbound": "out-" + i.Exit}
 		rules = append(rules, rule)
@@ -371,7 +369,7 @@ func check(c Config, core string) error {
 		return e
 	}
 	for _, i := range c.Entries {
-		if i.Reality != nil {
+		if i.domain() != "" {
 			if _, err := i.siteCertificate(); err != nil {
 				return err
 			}
@@ -487,10 +485,7 @@ func (i *input) secret(label, old string) string {
 func list(c Config) {
 	fmt.Println("入口 ID | 监听 | 数据类型 | 出口 | 目标 | 协议")
 	for _, i := range c.Entries {
-		kind := "Trojan / TLS"
-		if i.Reality != nil {
-			kind = "VLESS / Reality"
-		}
+		kind := i.kind()
 		fmt.Printf("%s | %s | %s | %s | %s | %s\n", i.ID, net.JoinHostPort(i.Listen, strconv.Itoa(i.Port)), mode(i.Network), i.Exit, "客户端指定", kind)
 	}
 	fmt.Println("出口 ID | 类型 | 数据类型 | 本机源地址 | SOCKS5 下一跳")
@@ -538,6 +533,23 @@ func menu(path, core string, c Config) {
 			return
 		case "1":
 			list(c)
+		case "13":
+			d := clone()
+			if err := batch(&in, &d, core); err != nil {
+				fmt.Println(err)
+			} else if save(d) {
+				fmt.Println("核心校验通过，选 18 获取链接与二维码，选 15 启动服务")
+			}
+		case "14":
+			certMenu(&in, c)
+		case "15", "16", "17":
+			if err := manage(&in, choice, path, core, c); err != nil {
+				fmt.Println(err)
+			} else if choice != "15" {
+				return
+			}
+		case "18", "19":
+			share(&in, c, choice == "18")
 		case "12":
 			showClient(&in, c)
 		case "2", "11":
@@ -582,7 +594,7 @@ func menu(path, core string, c Config) {
 				}
 			}
 			i.Listen = in.get("监听 IP", i.Listen)
-			i.Port = in.num("监听端口 (TLS/TCP)", i.Port)
+			i.Port = in.num("监听端口", i.Port)
 			i.Network = in.get("数据类型 tcp / udp / both", mode(i.Network))
 			if quick {
 				i.Exit = id
@@ -594,7 +606,10 @@ func menu(path, core string, c Config) {
 				}
 			}
 			if i.Reality == nil {
-				i.Password = in.secret("TLS 凭据（首次填 ≥16 位，可用选项 10 生成）", i.Password)
+				if i.Domain != "" {
+					i.Domain = in.get("证书域名", i.Domain)
+				}
+				i.Password = in.secret("认证凭据（WS 填 UUID v4，其他至少 16 位）", i.Password)
 			} else if !quick {
 				r := *i.Reality
 				r.Domain = in.get("自有证书域名", r.Domain)
@@ -607,7 +622,7 @@ func menu(path, core string, c Config) {
 			} else {
 				d.Entries[idx] = i
 			}
-			if i.Reality != nil {
+			if i.domain() != "" {
 				if _, err := i.siteCertificate(); err != nil {
 					fmt.Println("站点证书错误", err)
 					continue
@@ -620,7 +635,7 @@ func menu(path, core string, c Config) {
 				}
 			}
 			if save(d) {
-				fmt.Println("选 12 查看客户端参数")
+				fmt.Println("选 12 查看客户端参数，已运行的服务请在 15 重启")
 			}
 		case "3":
 			d := clone()
@@ -728,7 +743,7 @@ func menu(path, core string, c Config) {
 	}
 }
 func main() {
-	flag.Usage = func() { fmt.Println("TunnelLite v0.4 · 个人公网节点"); flag.PrintDefaults() }
+	flag.Usage = func() { fmt.Println("TunnelLite v0.5 · 个人公网节点"); flag.PrintDefaults() }
 	state := flag.String("state", "state.json", "权限0600的状态文件")
 	core := flag.String("core", "", "可信 sing-box 1.14.11 路径")
 	action := flag.String("action", "menu", "menu|list|status|preview|check|start|run|version|help")
@@ -746,7 +761,7 @@ func main() {
 	}
 	switch *action {
 	case "version":
-		fmt.Println("TunnelLite v0.4")
+		fmt.Println("TunnelLite v0.5")
 		return
 	case "help":
 		fmt.Println("tl / tl menu     数字菜单\ntl list / tl status   查看已保存的入口/出口（非实时进程状态）\ntl check  核心配置校验\ntl preview  脱敏配置预览\ntl start / tl run  前台启动（Ctrl+C 停止）\ntl version  版本\ntl help  帮助")

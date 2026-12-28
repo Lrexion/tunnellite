@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-
 	"os"
 	"strconv"
 	"strings"
@@ -22,14 +21,18 @@ func dashboard(c Config, core string) {
 		}
 	}
 	fmt.Println()
-	heading("━━ TunnelLite v0.4 ━━━━━━━━━━━━━━━━━━━━")
+	heading("━━ TunnelLite v0.5 ━━━━━━━━━━━━━━━━━━━━")
 	fmt.Printf("   sing-box %s    入口 %d    出口 %d\n", state, len(c.Entries), len(c.Exits))
 	if len(c.Exits) == 0 {
-		fmt.Println("   首次配置选 11，或先用 3 添加出口")
+		fmt.Println("   首次配置选 13，或先用 3 添加出口")
 	} else if len(c.Entries) == 0 {
-		fmt.Println("   下一步选 2 新增入口，或选 11 快速创建")
+		fmt.Println("   下一步选 2 新增入口，或选 13 批量创建")
 	}
-	heading("── 快速配置 ───────────────────────────")
+	heading("── 节点部署 ───────────────────────────")
+	fmt.Println("  [13] 多协议一键安装     [14] 证书与续签")
+	fmt.Println("  [15] 服务与开机自启     [16] 一键更新")
+	fmt.Println("  [17] 卸载程序           [18] 分享链接与二维码")
+	fmt.Println("  [19] 全部节点链接")
 	fmt.Println("  [11] 新建公网节点 · TLS / Reality 自有站点")
 	fmt.Println("  [12] 查看客户端参数")
 	heading("── 节点管理 ───────────────────────────")
@@ -46,10 +49,7 @@ func pick(in *input, c Config, entry bool, label, old string) string {
 	var ids []string
 	if entry {
 		for j, v := range c.Entries {
-			kind := "TLS"
-			if v.Reality != nil {
-				kind = "Reality"
-			}
+			kind := v.kind()
 			fmt.Printf("  #%d  %s · %s · %d → %s\n", j+1, v.ID, kind, v.Port, v.Exit)
 			ids = append(ids, v.ID)
 		}
@@ -85,7 +85,10 @@ func showClient(in *input, c Config) {
 			host = "请填写 VPS 公网 IP 或域名"
 		}
 		if v.Reality == nil {
-			fmt.Printf("Trojan / TLS\n地址 %s  端口 %d\nSNI 填证书域名\n密码 %s\n", host, v.Port, v.Password)
+			fmt.Printf("%s · %s:%d  凭据 %s\n", v.kind(), host, v.Port, v.Password)
+			if v.Domain != "" {
+				fmt.Println(v.link(v.Domain))
+			}
 			return
 		}
 		pub, _ := v.Reality.public()
