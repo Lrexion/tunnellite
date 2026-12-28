@@ -1,4 +1,4 @@
-# TunnelLite v0.5.1 · 个人 VPS 节点
+# TunnelLite v0.5.2 · 个人 VPS 节点
 
 基于官方 sing-box 1.14.11。新建节点默认监听所有 IPv4 网卡的 起始端口 9443，使用系统自动选择的直连出口。认证后的客户端可以指定不同的外网域名、IP 和端口。支持 TCP 和 UDP 数据报。
 
@@ -9,10 +9,10 @@
 在自己的 Linux VPS（x86_64 / ARM64）上执行：
 
 ```bash
-f=$(mktemp) && curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/Lrexion/tunnellite/main/install.sh -o "$f" && echo "26365ab59b040483fc369e8da2fe1c8fe2700ed26ceebaaaa528d889f8c5f658  $f" | sha256sum -c && bash "$f"
+f=$(mktemp) && curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/Lrexion/tunnellite/main/install.sh -o "$f" && echo "f6b012ae7a5fd50470c979078986ecfc2507188920bb0cd531d934f27acd2329  $f" | sha256sum -c && bash "$f"
 ```
 
-无需 root、不会修改防火墙或 systemd、不自动打开通道。安装器下载固定版本官方核心并校验 SHA-256，按 CPU 选择预编译管理器。重装保留本地状态。安装后输入 `tl` 进入菜单（若 PATH 尚未包括用户 bin 目录，使用 `~/.local/bin/tl` 或执行 `export PATH="$HOME/.local/bin:$PATH"`）。旧记录没有 network 字段时仍按 TCP-only 解释。
+无需 root、不会修改防火墙或 systemd、不自动打开通道。安装器下载固定版本官方核心并校验 SHA-256，按 CPU 选择预编译管理器。重装保留本地状态。root 默认安装时，如果找不到 `tl`，会尝试在 `/usr/local/bin/tl` 创建指向 `/root/.local/bin/tl` 的快捷链接，不覆盖已有命令。安装后输入 `tl` 进入菜单（若 PATH 尚未包括用户 bin 目录，使用 `~/.local/bin/tl` 或执行 `export PATH="$HOME/.local/bin:$PATH"`）。旧记录没有 network 字段时仍按 TCP-only 解释。
 
 ## 批量部署
 

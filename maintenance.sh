@@ -108,7 +108,13 @@ UNIT
       rm -- "$unit"
       systemctl daemon-reload
     fi
-    if managed "$bin/tl"; then rm -- "$bin/tl"; fi
+    if managed "$bin/tl"; then
+      shortcut=/usr/local/bin/tl
+      if [[ $EUID == 0 && $bin == /root/.local/bin && -L $shortcut && $(readlink "$shortcut") == "$bin/tl" ]]; then
+        rm -- "$shortcut"
+      fi
+      rm -- "$bin/tl"
+    fi
     rm -f -- "$launcher" "$dir/tunnellite" "$dir/sing-box" "$dir/libcronet.so"
     rmdir "$dir" 2>/dev/null || true
     echo "已卸载当前版本。保留状态、证书、续签任务与核心缓存。" ;;
