@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     s.close()
     start = ports(12)
     def batch(host):
-        return menu(13,'1,2 3,4，5 6','test',host,'127.0.0.1',start,'y',3,cert,key,0)
+        return menu(13,'1,2 3,4，5 6','test',host,'m',4,'127.0.0.1',start,'y',3,cert,key,0)
     output = menu(13,4,'','',0)
     assert '域名无效' not in output and 'Cloudflare' in output and not state.exists()
     batch('wrong.example')
@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory() as tmp:
     links = menu(19,'SHOW',0)
     assert 'naive+https://' in links and 'vless://' in links and '/ws' in urllib.parse.unquote(links)
     assert '█' in menu(18,'#6','SHOW',0)
-    result = menu(13,4,'more','','','', 'y',0)
+    result = menu(13,4,'more','','', 'y',0)
     assert '复用证书' in result and '草稿已保存' in result
     extra = json.loads(state.read_text())['entries'][-1]
     assert extra['certificate']==str(cert) and extra['protocol']=='hysteria2'

@@ -601,8 +601,16 @@ func menu(path, core string, c Config) {
 					continue
 				}
 			}
-			i.Listen = in.get("监听 IP", i.Listen)
-			i.Port = in.num("监听端口", i.Port)
+			current := ""
+			if idx >= 0 {
+				current = i.Listen
+			}
+			var promptErr error
+			i.Listen, i.Port, promptErr = portPrompt(&in, i.Port, 1, current, nil)
+			if promptErr != nil {
+				fmt.Println(promptErr)
+				continue
+			}
 			i.Network = in.get("数据类型 tcp / udp / both", mode(i.Network))
 			if quick {
 				i.Exit = id
@@ -751,7 +759,7 @@ func menu(path, core string, c Config) {
 	}
 }
 func main() {
-	flag.Usage = func() { fmt.Println("TunnelLite v0.5.3 · 个人公网节点"); flag.PrintDefaults() }
+	flag.Usage = func() { fmt.Println("TunnelLite v0.5.4 · 个人公网节点"); flag.PrintDefaults() }
 	state := flag.String("state", "state.json", "权限0600的状态文件")
 	core := flag.String("core", "", "可信 sing-box 1.14.11 路径")
 	action := flag.String("action", "menu", "menu|list|status|preview|check|start|run|version|help")
@@ -769,7 +777,7 @@ func main() {
 	}
 	switch *action {
 	case "version":
-		fmt.Println("TunnelLite v0.5.3")
+		fmt.Println("TunnelLite v0.5.4")
 		return
 	case "help":
 		fmt.Println("tl / tl menu     数字菜单\ntl list / tl status   查看已保存的入口/出口（非实时进程状态）\ntl check  核心配置校验\ntl preview  脱敏配置预览\ntl start / tl run  前台启动（Ctrl+C 停止）\ntl version  版本\ntl help  帮助")

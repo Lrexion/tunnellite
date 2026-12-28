@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"testing"
@@ -59,14 +60,17 @@ func TestCFWizard(t *testing.T) {
 				wrote = true
 				return replyCF(`{"success":true,"result":{"id":"new"}}`)
 			})}
-			answers := "1\ntest-only\n2\n2001:db8::1\na@example.org\n"
+			answers := "1\ntest-only\n2\na@example.org\n"
 			if mode == "global" {
-				answers = "2\na@example.org\ntest-only\n2\n2001:db8::1\n\n"
+				answers = "2\na@example.org\ntest-only\n2\n\n"
 			}
 			in := input{r: bufio.NewScanner(strings.NewReader(answers))}
 			p, err := cfWizard(&in, client)
 			if err != nil || wrote {
 				t.Fatalf("wizard %v", err)
+			}
+			if err := p.selectDNS(&in, "2001:db8::1", addresses{v6: netip.MustParseAddr("2001:db8::1")}); err != nil {
+				t.Fatal(err)
 			}
 			dir := t.TempDir()
 			path, err := p.writeCredentials(dir)
@@ -110,13 +114,18 @@ func TestSingleZoneWizard(t *testing.T) {
 			return nil, nil
 		}
 	})}
-	for _, address := range []string{"", "1\n", "203.0.113.1"} {
-		in := input{r: bufio.NewScanner(strings.NewReader("1\ntest-only\n" + address + "\nowner@example.org\n"))}
-		plan, err := cfWizard(&in, client)
-		if err != nil || plan.zone.Name != "example.org" || plan.ip.String() != "203.0.113.1" || plan.contact != "owner@example.org" {
-			t.Errorf("address %q: %v", address, err)
-		}
+	in := input{r: bufio.NewScanner(strings.NewReader("1\ntest-only\nowner@example.org\n23543\n"))}
+	plan, err := cfWizard(&in, client)
+	if err != nil || plan.zone.Name != "example.org" || plan.contact != "owner@example.org" {
+		t.Fatal(err)
 	}
+	ip := netip.MustParseAddr("203.0.113.1")
+	a := addresses{v4: ip}
+	host, port, err := chooseListener(&in, 9443, 1, "", a, a, plan)
+	if err != nil || host != "0.0.0.0" || port != 23543 || plan.dns.v4 != ip {
+		t.Fatal(host, port, err)
+	}
+
 }
 
 func TestZoneChoice(t *testing.T) {

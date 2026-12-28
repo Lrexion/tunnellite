@@ -1,6 +1,6 @@
-# TunnelLite v0.5.3 · 个人 VPS 节点
+# TunnelLite v0.5.4 · 个人 VPS 节点
 
-基于官方 sing-box 1.14.11。新建节点默认监听所有 IPv4 网卡的 起始端口 9443，使用系统自动选择的直连出口。认证后的客户端可以指定不同的外网域名、IP 和端口。支持 TCP 和 UDP 数据报。
+基于官方 sing-box 1.14.11。新建节点自动识别 IPv4、IPv6 和双栈，默认起始端口 9443，使用系统自动选择的直连出口。认证后的客户端可以指定不同的外网域名、IP 和端口。支持 TCP 和 UDP 数据报。
 
 **升级注意** 旧版固定目标入口加载时自动切换到全网卡监听（IPv4 用 `0.0.0.0`，IPv6 用 `::`），取消原目标和端口绑定，直连出口使用 `auto`。保留认证、证书、监听端口和原有网络类型。下一次保存会去掉旧目标字段。启动前请用 `tl list` 检查端口冲突，更新弱密码并核对防火墙。公网监听会拒绝回环、私网和链路本地等目标，以保护 VPS 内部服务。
 
@@ -9,7 +9,7 @@
 在自己的 Linux VPS（x86_64 / ARM64）上执行：
 
 ```bash
-f=$(mktemp) && curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/Lrexion/tunnellite/main/install.sh -o "$f" && echo "0c8be3001816834b9a4aee41b5a0398c1bc52cf3a655b7c894ec5843284eafc4  $f" | sha256sum -c && bash "$f"
+f=$(mktemp) && curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/Lrexion/tunnellite/main/install.sh -o "$f" && echo "7029b74a635a44451a6abd2e5e6aeb493cd3d5bbb4760c3be6f3e5b5faebef2e  $f" | sha256sum -c && bash "$f"
 ```
 
 无需 root、不会修改防火墙或 systemd、不自动打开通道。安装器下载固定版本官方核心并校验 SHA-256，按 CPU 选择预编译管理器。重装保留本地状态。root 默认安装时，如果找不到 `tl`，会尝试在 `/usr/local/bin/tl` 创建指向 `/root/.local/bin/tl` 的快捷链接，不覆盖已有命令。安装后输入 `tl` 进入菜单（若 PATH 尚未包括用户 bin 目录，使用 `~/.local/bin/tl` 或执行 `export PATH="$HOME/.local/bin:$PATH"`）。旧记录没有 network 字段时仍按 TCP-only 解释。
@@ -32,13 +32,19 @@ f=$(mktemp) && curl -fsSL --proto '=https' --proto-redir '=https' https://raw.gi
 | 5 | VLESS + WebSocket + TLS，路径 `/ws` | 9447/TCP |
 | 6 | NaiveProxy HTTPS，用户名为节点 ID | 9448/TCP |
 
+## 监听模式与端口
+
+菜单 **2、11、13** 在起始端口处直接输入数字，例如 `23543`。多选协议依次递增。程序使用本机路由判断地址族，Cloudflare 新建域名时还会分别通过 IPv4 和 IPv6 查询公网地址。编辑已有节点或复用证书时默认沿用之前的监听地址。
+
+如需手动切换，先在端口处输入 `m`，再选 **1** 仅 IPv4、**2** 仅 IPv6、**3** 双栈、**4** 指定本机 IP，最后填写端口。仅 IPv6 绑定路由选出的本机 IPv6 地址，双栈使用 `::`。已有域名的 DNS 不会自动改写。公网探测失败时可补填解析地址。出站探测不能确认安全组、NAT 转发和公网入站可用性。
+
 ## Cloudflare 自动向导
 
 例如单独创建 Hysteria2，选择 **13 → 4**，在组名和域名处各按一次回车。首次配置需要 root 和 systemd。
 
 1. 选择限定域名的 API Token（推荐，需 Zone Read 和 DNS Edit 权限），或登录邮箱加 Global API Key。凭据只在 VPS 终端输入，不要发到聊天里。
-2. 只有一个已激活域名时自动选中，多个域名时按编号选择，输错可重试。向导自动生成新子域名。核对检测出的公网 IP，尤其是有 NAT 或出站代理时，必要时手填正确的 IPv4 或 IPv6。输入证书通知邮箱。
-3. 确认端口和签发后，程序使用 Certbot DNS-01 签发证书，校验节点，再新增一条仅 DNS 的 A 或 AAAA 记录，不覆盖已有记录。自动续签所需凭据保存在 `/etc/letsencrypt/tunnellite/<节点域名>.ini`，权限 0600。删除节点或卸载不会删除 DNS、证书和续签文件。若签发成功但解析写入失败，证书会保留，可手动补齐解析并导入证书。
+2. 只有一个已激活域名时自动选中，多个域名时按编号选择，输错可重试。向导自动生成新子域名。核对检测出的公网 IP，尤其是有 NAT 或出站代理时，必要时在端口提示处输入 `m` 选 5，手填正确的 IPv4 或 IPv6。输入证书通知邮箱。
+3. 确认端口和签发后，程序使用 Certbot DNS-01 签发证书，校验节点，再按所选网络新增仅 DNS 的 A、AAAA 或双栈记录，不覆盖已有记录。自动续签所需凭据保存在 `/etc/letsencrypt/tunnellite/<节点域名>.ini`，权限 0600。删除节点或卸载不会删除 DNS、证书和续签文件。若签发成功但解析写入失败，证书会保留，可手动补齐解析并导入证书。
 
 ## 手动域名的证书与续签
 

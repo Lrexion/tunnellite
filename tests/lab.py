@@ -109,7 +109,7 @@ with tempfile.TemporaryDirectory(prefix="tunnel-lab-") as tmp:
   def menu(*values):
    return exe(app,"-state",state,"-core",core,input="\n".join(map(str,values))+"\n",text=True,capture_output=True,check=True).stdout
   def wizard(host,confirm):
-   return menu(11,"self",2,host,"127.0.0.1",site,"tcp","",cert,key,confirm,0)
+   return menu(11,"self",2,host,"m",4,"127.0.0.1",site,"tcp","",cert,key,confirm,0)
   before=state.read_bytes()
   assert "证书错误" in wizard("mismatch.test","y") and state.read_bytes()==before
   assert "草稿已保存" not in wizard("localhost","n") and state.read_bytes()==before
@@ -123,12 +123,22 @@ with tempfile.TemporaryDirectory(prefix="tunnel-lab-") as tmp:
   print("PASS: Reality wizard, certificate mismatch, cancellation and redaction")
   public=freeport("127.0.0.1")
   token=os.urandom(24).hex()
-  assert "草稿已保存" in menu(11,"public",1,"",public,"","",token,cert,key,"y",0)
+  assert "草稿已保存" in menu(11,"public",1,"m",1,public,"","",token,cert,key,"y",0)
   c["entries"].append(dict(listen="127.0.0.1",port=public,password=token))
   via=freeport("127.0.0.1")
   while via==public:via=freeport("127.0.0.1")
-  assert "草稿已保存" in menu(2,"via","",via,"","s6",token,cert,key,0)
+  assert "草稿已保存" in menu(2,"via","m",4,"::",via,"","s6",token,cert,key,0)
   c["entries"].append(dict(listen="127.0.0.1",port=via,password=token))
+  c["entries"].append(dict(listen="::1",port=via,password=token))
+  hyport=freeport("127.0.0.1")
+  assert "草稿已保存" in menu(13,4,"dual","localhost","m",4,"::",hyport,"y",0)
+  current=json.loads(state.read_text())
+  hy=current["entries"][-1]
+  assert hy["listen"]=="::" and hy["protocol"]=="hysteria2"
+  hy["exit"]="s6"
+  state.write_text(json.dumps(current))
+  for addr in ["127.0.0.1","::1"]:
+   c["entries"].append(dict(hy,listen=addr))
   exe(app,"-state",state,"-core",core,"-action","check",check=True)
   manager=launch([app,"-state",state,"-core",core,"-action","run"],"manager",td)
   for ip,p in [("127.0.0.1",v4),("::1",v6),("::1",v6s)]:ready(ip,p)
@@ -139,12 +149,12 @@ with tempfile.TemporaryDirectory(prefix="tunnel-lab-") as tmp:
   assert page.stdout==(base/"static/index.html").read_bytes()
   print("PASS: own HTTPS site")
   clientins=[];clientouts=[];rules=[];local={}
-  for name,entryidx,good in [("client4",0,True),("client6",1,True),("clients6",2,True),("wrong",0,False),("public",3,True),("via",4,True)]:
+  for name,entryidx,good in [("client4",0,True),("client6",1,True),("clients6",2,True),("wrong",0,False),("public",3,True),("via",4,True),("via6",5,True),("hy4",6,True),("hy6",7,True)]:
    e=c["entries"][entryidx];port=freeport("127.0.0.1")
    while port in local.values():port=freeport("127.0.0.1")
    local[name]=port
    clientins.append(dict(type="socks",tag=name,listen="127.0.0.1",listen_port=port))
-   clientouts.append(dict(type="trojan",tag="to-"+name,server=e["listen"],server_port=e["port"],password=e["password"] if good else "invalid-local-test-password",tls=dict(enabled=True,server_name="localhost",certificate_path=str(cert))))
+   clientouts.append(dict(type=e.get("protocol","trojan"),tag="to-"+name,server=e["listen"],server_port=e["port"],password=e["password"] if good else "invalid-local-test-password",tls=dict(enabled=True,server_name="localhost",certificate_path=str(cert))))
    rules.append(dict(inbound=[name],action="route",outbound="to-"+name))
   local["self"]=freeport("127.0.0.1")
   clientins.append(dict(type="socks",tag="self",listen="127.0.0.1",listen_port=local["self"]))
@@ -164,6 +174,9 @@ with tempfile.TemporaryDirectory(prefix="tunnel-lab-") as tmp:
   request(local["via"],"http://192.0.2.1:8080/",b"AUTHORIZED_V6")
   request(local["via"],"http://198.51.100.2:8888/",b"AUTHORIZED_V6")
   print("PASS: wildcard listener, two simulated Internet destinations via test peer")
+  for name in ["via6","hy4","hy6"]:
+   request(local[name],"http://192.0.2.1:8080/",b"AUTHORIZED_V6")
+  print("PASS: IPv4 and IPv6 clients on shared Trojan TCP and Hysteria2 UDP ports")
   if "--internet" in sys.argv:
    result=exe("curl","-fsS","--max-time","12","--noproxy","","--proxy",f"socks5h://127.0.0.1:{local['public']}","https://example.com/",capture_output=True)
    assert result.returncode==0 and b"Example Domain" in result.stdout,result.stderr

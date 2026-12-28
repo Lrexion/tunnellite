@@ -21,7 +21,7 @@ func dashboard(c Config, core string) {
 		}
 	}
 	fmt.Println()
-	heading("━━ TunnelLite v0.5.3 ━━━━━━━━━━━━━━━━━━━━")
+	heading("━━ TunnelLite v0.5.4 ━━━━━━━━━━━━━━━━━━━━")
 	fmt.Printf("   sing-box %s    入口 %d    出口 %d\n", state, len(c.Entries), len(c.Exits))
 	if len(c.Exits) == 0 {
 		fmt.Println("   首次配置选 13，或先用 3 添加出口")

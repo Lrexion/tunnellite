@@ -10,9 +10,9 @@ with tempfile.TemporaryDirectory(prefix='tunnellite-cli-') as d:
  # Enter two exits and three independently assigned inbound profiles through the actual menu.
  r=seq('3','direct4','direct','127.0.0.1','both','3','direct6','direct','::1','udp',
        '3','socks6','socks5','::1','both','::1',1080,'test-user','test-password',
-       '2','v4','127.0.0.1',9443,'both','direct4','test-entry-password-1',cert,key,
-       '2','v6','::1',9443,'udp','direct6','test-entry-password-2',cert,key,
-       '2','s6','::1',9444,'both','socks6','test-entry-password-3',cert,key,
+       '2','v4','m',4,'127.0.0.1',9443,'both','direct4','test-entry-password-1',cert,key,
+       '2','v6','m',4,'::1',9443,'udp','direct6','test-entry-password-2',cert,key,
+       '2','s6','m',4,'::1',9444,'both','socks6','test-entry-password-3',cert,key,
        '1','6','7','8','0')
  assert r.stdout.count('草稿已保存')==6, r.stdout
  assert '真实 sing-box check 通过' in r.stdout, r.stdout
@@ -25,17 +25,17 @@ with tempfile.TemporaryDirectory(prefix='tunnellite-cli-') as d:
  print('PASS: actual sing-box 1.14.11 core config check (TCP+UDP routes)')
  out=json.loads(cli('preview').stdout);assert out['route']['rules'][0]['network']==['tcp','udp'];assert out['route']['rules'][1]['network']==['udp'];assert 'network' not in out['outbounds'][2]
  print('PASS: shortcut preview maps UDP and dual traffic, SOCKS both omits network field')
- assert 'v0.5.3' in cli('version').stdout and 'tl start' in cli('help').stdout and 'direct4' in cli('list').stdout;assert '真实 sing-box check 通过' in cli('check').stdout
+ assert 'v0.5.4' in cli('version').stdout and 'tl start' in cli('help').stdout and 'direct4' in cli('list').stdout;assert '真实 sing-box check 通过' in cli('check').stdout
  print('PASS: version, help, list, preview, check shortcuts')
  print('PASS: sensitive state file mode 0600, preview redacted')
  # Reject removal when still referenced; original state unchanged.
  prev=state.read_bytes();r=seq('5','direct4','0')
  assert '拒绝保存' in r.stdout and state.read_bytes()==prev
  print('PASS: referenced egress deletion rejected without altering state')
- r=seq('2','v4','invalid',9443,'both','direct4','','','','0')
- assert '拒绝保存' in r.stdout and state.read_bytes()==prev
+ r=seq('2','v4','m',4,'invalid',0,0)
+ assert '监听地址无效' in r.stdout and state.read_bytes()==prev
  print('PASS: invalid listener rejected without changing state')
- r=seq('2','v6','::1',9443,'both','direct6','','','','0')
+ r=seq('2','v6',9443,'both','direct6','','','','0')
  assert '拒绝保存' in r.stdout and state.read_bytes()==prev
  print('PASS: UDP-only egress refuses dual entry')
  legacy={k:[{key:v for key,v in row.items() if key!='network'} for row in rows] for k,rows in c.items()}
@@ -52,10 +52,10 @@ with tempfile.TemporaryDirectory(prefix='tunnellite-cli-') as d:
  print("PASS: old fixed targets migrate to wildcard listeners and client-selected destinations")
  print('PASS: old v0.2 configuration remains TCP only')
  state.write_bytes(prev)
- r=seq(11,"public",1,"","","","","fresh-test-password",cert,key,"y",7,0)
+ r=seq(11,"public",1,23543,"","","fresh-test-password",cert,key,"y",7,0)
  assert "真实 sing-box check 通过" in r.stdout
  node=json.loads(state.read_text())["entries"][-1]
- assert node["listen"]=="0.0.0.0" and "target" not in node and node["network"]=="both"
+ assert node["port"]==23543 and "监听 IP" not in r.stdout and "target" not in node and node["network"]=="both"
  assert "fresh-test-password" not in r.stdout
  print("PASS: default public wizard and core check")
  state.write_bytes(prev)

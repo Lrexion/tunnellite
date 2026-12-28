@@ -153,7 +153,7 @@ func batch(in *input, c *Config, core string) error {
 	prefix := in.get("节点组名称", "vps")
 	var plan *cfPlan
 	var cert, key, domain string
-	listenDefault := "0.0.0.0"
+	listenDefault := ""
 	for j := len(c.Entries) - 1; j >= 0; j-- {
 		e := c.Entries[j]
 		if e.domain() == "" {
@@ -190,10 +190,7 @@ func batch(in *input, c *Config, core string) error {
 			}
 			domain = plan.host
 			cert = ""
-			listenDefault = "0.0.0.0"
-			if plan.ip.Is6() {
-				listenDefault = "::"
-			}
+			listenDefault = ""
 			break
 		}
 		if !domainPattern.MatchString(choice) || len(choice) > 253 || strings.HasPrefix(choice, "-") {
@@ -202,14 +199,10 @@ func batch(in *input, c *Config, core string) error {
 		}
 		if choice != domain {
 			cert = ""
-			listenDefault = "0.0.0.0"
+			listenDefault = ""
 		}
 		domain = choice
 		break
-	}
-	listen := in.get("监听 IP", listenDefault)
-	if ip := net.ParseIP(listen); ip == nil || ip.IsMulticast() || plan != nil && (ip.To4() != nil) != plan.ip.Is4() {
-		return fmt.Errorf("监听地址无效或与 DNS 地址族不匹配")
 	}
 	first := 9443
 	for _, entry := range c.Entries {
@@ -217,9 +210,9 @@ func batch(in *input, c *Config, core string) error {
 			first = entry.Port + 1
 		}
 	}
-	start := in.num("起始端口（按选择顺序递增）", first)
-	if start < 1 || start > 65536-len(kinds) {
-		return fmt.Errorf("端口范围无效")
+	listen, start, err := portPrompt(in, first, len(kinds), listenDefault, plan)
+	if err != nil {
+		return err
 	}
 	if len(c.Entries)+len(kinds) > 64 || len(c.Exits)+len(kinds) > 64 {
 		return fmt.Errorf("最多 64 个节点和出口")

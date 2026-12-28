@@ -28,7 +28,7 @@ type cfPlan struct {
 	secret, email, contact string
 	zone                   cfZone
 	host                   string
-	ip                     netip.Addr
+	dns                    addresses
 }
 
 func (p *cfPlan) api(path string, body any) ([]cfZone, int, error) {
@@ -99,13 +99,60 @@ func (p *cfPlan) zones() ([]cfZone, error) {
 }
 
 func (p *cfPlan) recordPath() string { return "/zones/" + url.PathEscape(p.zone.ID) + "/dns_records" }
-func (p *cfPlan) publish() error {
-	kind := "A"
-	if p.ip.Is6() {
-		kind = "AAAA"
+func (p *cfPlan) selectDNS(in *input, listen string, public addresses) error {
+	var selected addresses
+	ip, err := netip.ParseAddr(listen)
+	if err != nil {
+		return err
 	}
-	_, _, err := p.api(p.recordPath(), obj{"type": kind, "name": p.host, "content": p.ip.String(), "ttl": 1, "proxied": false})
-	return err
+	for _, v := range []struct {
+		needed bool
+		kind   string
+		addr   netip.Addr
+		dest   *netip.Addr
+	}{
+		{ip.Is4() || listen == "::", "A", public.v4, &selected.v4},
+		{ip.Is6(), "AAAA", public.v6, &selected.v6},
+	} {
+		if !v.needed {
+			continue
+		}
+		address := v.addr
+		for !address.IsValid() || !publicAddress(address.String()) || address.Is4() != (v.kind == "A") {
+			raw := in.get("请补充 "+v.kind+" 记录的公网 IP（0 返回）", "")
+			if in.end || raw == "0" {
+				return errors.New("已取消")
+			}
+			address, _ = netip.ParseAddr(raw)
+		}
+		*v.dest = address
+		fmt.Printf("将创建 %s  %s → %s\n", v.kind, p.host, address)
+	}
+	p.dns = selected
+	return nil
+}
+func (p *cfPlan) publish() error {
+	var records []obj
+	for _, addr := range []netip.Addr{p.dns.v4, p.dns.v6} {
+		if !addr.IsValid() {
+			continue
+		}
+		kind := "A"
+		if addr.Is6() {
+			kind = "AAAA"
+		}
+		records = append(records, obj{"type": kind, "name": p.host, "content": addr.String(), "ttl": 1, "proxied": false})
+	}
+	switch len(records) {
+	case 1:
+		_, _, err := p.api(p.recordPath(), records[0])
+		return err
+	case 2:
+		_, _, err := p.api(p.recordPath()+"/batch", obj{"posts": records})
+		return err
+	default:
+		return errors.New("未选择 DNS 地址")
+	}
 }
 
 func publicAddress(s string) bool {
@@ -205,26 +252,11 @@ func cfWizard(in *input, client *http.Client) (*cfPlan, error) {
 	if len(rows) > 0 {
 		return nil, errors.New("子域名已占用，未覆盖现有解析，请重试")
 	}
-	detected := detectIP(client)
-	for {
-		address := in.get("确认 VPS 公网 IP（回车使用检测值，0 返回）", detected)
-		if in.end {
-			return nil, errors.New("输入已结束，未确认公网 IP")
-		}
-		if address == "0" {
-			return nil, errors.New("已取消")
-		}
-		if publicAddress(address) {
-			p.ip = netip.MustParseAddr(address)
-			break
-		}
-		fmt.Println("请填写 VPS 公网 IPv4 或 IPv6 地址")
-	}
 	p.contact = in.get("Let's Encrypt 通知邮箱", p.email)
 	if !strings.Contains(p.contact, "@") || strings.HasPrefix(p.contact, "-") || strings.ContainsAny(p.contact, "\r\n") {
 		return nil, errors.New("通知邮箱无效")
 	}
-	fmt.Printf("新节点域名 %s → %s\n", p.host, p.ip)
+	fmt.Println("新节点域名", p.host)
 	return p, nil
 }
 
