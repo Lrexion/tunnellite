@@ -91,8 +91,9 @@ func (i Entry) siteCertificate() (tls.Certificate, error) {
 	return cert, nil
 }
 
-func startSite(cert tls.Certificate) (int, func(), error) {
-	l, err := net.Listen("tcp4", "127.0.0.1:0")
+func startSite(cert tls.Certificate) (int, func(), error) { return startSiteOn(cert, "127.0.0.1:0") }
+func startSiteOn(cert tls.Certificate, bind string) (int, func(), error) {
+	l, err := net.Listen("tcp4", bind)
 	if err != nil {
 		return 0, nil, err
 	}

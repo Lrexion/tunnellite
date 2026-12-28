@@ -90,7 +90,7 @@ func certMenu(in *input, c Config) {
 		var cert, key string
 		cert, key, err = certificate(in, in.get("证书域名", ""))
 		if err == nil {
-			fmt.Println("证书有效，可在 13 选择导入", cert, key)
+			fmt.Println("证书有效，可在 [21] → [1] 选择导入", cert, key)
 		}
 	case "2":
 		err = operation("renew", in.get("Certbot 证书名称（域名）", ""))
@@ -100,32 +100,4 @@ func certMenu(in *input, c Config) {
 	if err != nil {
 		fmt.Println(err)
 	}
-}
-
-func manage(in *input, choice, path, core string, c Config) error {
-	action := ""
-	switch choice {
-	case "15":
-		actions := map[string]string{"1": "enable", "2": "restart", "3": "stop", "4": "status", "5": "logs", "6": "disable"}
-		action = actions[in.get("1 启动并自启  2 重启  3 停止  4 状态  5 日志  6 停止并取消自启  0 返回", "0")]
-		if action == "" {
-			return nil
-		}
-		if action == "enable" || action == "restart" {
-			if err := check(c, core); err != nil {
-				return err
-			}
-		}
-	case "16":
-		if in.get("从 Lrexion/tunnellite 更新并重启运行中的服务？y/N", "n") != "y" {
-			return fmt.Errorf("已取消")
-		}
-		action = "update"
-	case "17":
-		if in.get("停止服务并卸载当前程序，保留配置和证书。输入 DELETE 确认", "") != "DELETE" {
-			return fmt.Errorf("已取消")
-		}
-		action = "uninstall"
-	}
-	return operation(action, filepath.Dir(path), filepath.Dir(core))
 }

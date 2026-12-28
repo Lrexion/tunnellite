@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+install_lite() {
+    if [[ $# -gt 0 && ( $1 != --prepare || $# != 2 ) ]]; then
+        echo "请直接运行 bash install.sh 安装新版 sbl。旧版 tl 无法自动迁移。"
+        exit 1
+    fi
+    local base=https://raw.githubusercontent.com/0xdabiaoge/singbox-lite/7e5efd8ecbaf30cd00e49f2bd6d3f0d19017f237
+    local dir=/usr/local/lib/tunnellite-sbl arch name
+    case $(uname -m) in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; *) exit 1;; esac
+    echo "@SHA@  $tmp/extension.tar.gz" | sha256sum -c -
+    mkdir "$tmp/pkg"
+    tar -xzf "$tmp/extension.tar.gz" -C "$tmp/pkg"
+    for name in singbox.sh parser.sh advanced_relay.sh xray_manager.sh; do
+        curl -fsSL --proto '=https' --proto-redir '=https' "$base/$name" -o "$tmp/pkg/$name"
+    done
+    bash "$tmp/pkg/compose.sh" "$tmp/pkg"
+    mv "$tmp/pkg/provision-$arch" "$tmp/pkg/provision"
+    if [[ ${1:-} == --prepare ]]; then
+        [[ ! -e $2 && ! -L $2 ]]
+        mv "$tmp/pkg" "$2"
+        return
+    fi
+    [[ $EUID == 0 && -d /run/systemd/system ]] || { echo "需要 root 和 systemd，测试可使用 --prepare 新目录"; exit 1; }
+    if [[ -e /usr/local/bin/sbl || -L /usr/local/bin/sbl ]]; then
+        [[ $(readlink /usr/local/bin/sbl) == "$dir/singbox.sh" ]] || { echo "已有其他 sbl 命令"; exit 1; }
+    fi
+    unit=/etc/systemd/system/sblite-site.service
+    if [[ -e $unit || -L $unit ]]; then
+        [[ ! -L $unit ]] && grep -qx '# TunnelLite private site' "$unit" || exit 1
+    fi
+    if [[ -e $dir || -L $dir ]]; then
+        [[ ! -L $dir && -f $dir/.sbl-managed ]] || exit 1
+    fi
+    install -d -m 700 "$dir"
+    touch "$dir/.sbl-managed"
+    for name in singbox.sh parser.sh advanced_relay.sh xray_manager.sh extension.sh provision QR-LICENSE.txt; do
+        install -m 700 "$tmp/pkg/$name" "$dir/$name.new"
+        mv -f "$dir/$name.new" "$dir/$name"
+    done
+    cat >"$unit" <<UNIT
+# TunnelLite private site
+[Unit]
+Description=TunnelLite local HTTPS site
+Before=sing-box.service
+[Service]
+ExecStart=$dir/provision site /usr/local/etc/sing-box/tlp.json /usr/local/bin/sing-box
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+[Install]
+WantedBy=multi-user.target
+UNIT
+    chmod 644 "$unit"
+    systemctl daemon-reload
+    if [[ ! -L /usr/local/bin/sbl ]]; then ln -s "$dir/singbox.sh" /usr/local/bin/sbl; fi
+    echo '输入 sbl 进入定制菜单。已有 sing-box 配置请先备份。'
+}
+base64 -d >"$tmp/extension.tar.gz" <<'SBL_ADDON'

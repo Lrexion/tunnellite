@@ -179,7 +179,7 @@ func batch(in *input, c *Config, core string) error {
 		}
 		if choice == "" || choice == "cf" {
 			if os.Geteuid() != 0 {
-				return fmt.Errorf("Cloudflare 自动申请需要 root，请用 root 安装并运行 tl，或输入已有证书域名")
+				return fmt.Errorf("Cloudflare 自动申请需要 root，请用 root 安装并运行 sbl，或输入已有证书域名")
 			}
 			if _, err = os.Stat("/run/systemd/system"); err != nil {
 				return fmt.Errorf("Cloudflare 自动续签需要 systemd，请使用已有证书")
