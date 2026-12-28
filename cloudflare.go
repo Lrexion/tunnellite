@@ -132,6 +132,42 @@ func detectIP(client *http.Client) string {
 	return ""
 }
 
+func chooseZone(in *input, zones []cfZone) (cfZone, error) {
+	if len(zones) == 0 {
+		return cfZone{}, errors.New("没有可用域名")
+	}
+	if len(zones) == 1 {
+		fmt.Println("已自动选择唯一域名", zones[0].Name)
+		return zones[0], nil
+	}
+	for j, z := range zones {
+		fmt.Printf("  [%d] %s\n", j+1, z.Name)
+	}
+	for {
+		raw := in.get("选择域名（回车选第一个，0 返回）", "1")
+		if in.end {
+			if err := in.r.Err(); err != nil {
+				return cfZone{}, fmt.Errorf("读取域名选择失败：%w", err)
+			}
+			return cfZone{}, errors.New("输入已结束，未选择域名")
+		}
+		raw = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(raw, "\x1b[200~"), "\x1b[201~"))
+		raw = strings.Map(func(r rune) rune {
+			if r >= '０' && r <= '９' {
+				return r - '０' + '0'
+			}
+			return r
+		}, raw)
+		if raw == "0" {
+			return cfZone{}, errors.New("已取消")
+		}
+		if n, err := strconv.Atoi(raw); err == nil && n >= 1 && n <= len(zones) {
+			return zones[n-1], nil
+		}
+		fmt.Printf("请输入 1 到 %d 之间的编号，或输入 0 返回。\n", len(zones))
+	}
+}
+
 func cfWizard(in *input, client *http.Client) (*cfPlan, error) {
 	p := &cfPlan{client: client}
 	fmt.Println("Cloudflare 自动配置 · 需要已接入的域名。推荐仅授权指定区域的 Zone Read、DNS Edit。")
@@ -154,14 +190,10 @@ func cfWizard(in *input, client *http.Client) (*cfPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	for j, z := range zones {
-		fmt.Printf("  [%d] %s\n", j+1, z.Name)
+	p.zone, err = chooseZone(in, zones)
+	if err != nil {
+		return nil, err
 	}
-	n := in.num("选择域名（0 返回）", 1)
-	if in.end || n < 1 || n > len(zones) {
-		return nil, errors.New("已取消")
-	}
-	p.zone = zones[n-1]
 	p.host = "tl-" + hex.EncodeToString(randBytes(5)) + "." + p.zone.Name
 	if !domainPattern.MatchString(p.host) || len(p.host) > 253 {
 		return nil, errors.New("无法生成子域名")
@@ -173,11 +205,21 @@ func cfWizard(in *input, client *http.Client) (*cfPlan, error) {
 	if len(rows) > 0 {
 		return nil, errors.New("子域名已占用，未覆盖现有解析，请重试")
 	}
-	address := in.get("确认 VPS 公网 IP（将创建仅 DNS 解析）", detectIP(client))
-	if !publicAddress(address) {
-		return nil, errors.New("请填写 VPS 公网 IPv4 或 IPv6 地址")
+	detected := detectIP(client)
+	for {
+		address := in.get("确认 VPS 公网 IP（回车使用检测值，0 返回）", detected)
+		if in.end {
+			return nil, errors.New("输入已结束，未确认公网 IP")
+		}
+		if address == "0" {
+			return nil, errors.New("已取消")
+		}
+		if publicAddress(address) {
+			p.ip = netip.MustParseAddr(address)
+			break
+		}
+		fmt.Println("请填写 VPS 公网 IPv4 或 IPv6 地址")
 	}
-	p.ip = netip.MustParseAddr(address)
 	p.contact = in.get("Let's Encrypt 通知邮箱", p.email)
 	if !strings.Contains(p.contact, "@") || strings.HasPrefix(p.contact, "-") || strings.ContainsAny(p.contact, "\r\n") {
 		return nil, errors.New("通知邮箱无效")

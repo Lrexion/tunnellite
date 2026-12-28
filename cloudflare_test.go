@@ -95,3 +95,43 @@ func TestCFError(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSingleZoneWizard(t *testing.T) {
+	client := &http.Client{Transport: mockCF(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Path {
+		case "/client/v4/zones":
+			return replyCF(`{"success":true,"result":[{"id":"one","name":"example.org"}]}`)
+		case "/client/v4/zones/one/dns_records":
+			return replyCF(`{"success":true,"result":[]}`)
+		case "/cdn-cgi/trace":
+			return replyCF("ip=203.0.113.1\n")
+		default:
+			t.Fatal(r.URL)
+			return nil, nil
+		}
+	})}
+	for _, address := range []string{"", "1\n", "203.0.113.1"} {
+		in := input{r: bufio.NewScanner(strings.NewReader("1\ntest-only\n" + address + "\nowner@example.org\n"))}
+		plan, err := cfWizard(&in, client)
+		if err != nil || plan.zone.Name != "example.org" || plan.ip.String() != "203.0.113.1" || plan.contact != "owner@example.org" {
+			t.Errorf("address %q: %v", address, err)
+		}
+	}
+}
+
+func TestZoneChoice(t *testing.T) {
+	zones := []cfZone{{Name: "one.example"}, {Name: "two.example"}}
+	for raw, want := range map[string]string{"\n": "one.example", "1\n": "one.example", "２\n": "two.example", "\x1b[200~1\x1b[201~\n": "one.example", "x\n9\n2\n": "two.example"} {
+		in := input{r: bufio.NewScanner(strings.NewReader(raw))}
+		z, err := chooseZone(&in, zones)
+		if err != nil || z.Name != want {
+			t.Errorf("input %q: got %v %v", raw, z, err)
+		}
+	}
+	for raw, want := range map[string]string{"0\n": "已取消", "": "输入已结束"} {
+		in := input{r: bufio.NewScanner(strings.NewReader(raw))}
+		if _, err := chooseZone(&in, zones); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("input %q: %v", raw, err)
+		}
+	}
+}
