@@ -35,3 +35,48 @@ func TestReject(t *testing.T) {
 		}
 	}
 }
+
+func TestNetworkModes(t *testing.T) {
+	c := valid()
+	// Backward compatible: no new fields means TCP only.
+	v, e := compile(c)
+	if e != nil {
+		t.Fatal(e)
+	}
+	rules := v["route"].(obj)["rules"].([]obj)
+	if strings.Join(rules[0]["network"].([]string), ",") != "tcp" {
+		t.Fatal("legacy widened")
+	}
+	c.Exits[0].Network = "both"
+	c.Entries[0].Network = "both"
+	c.Exits[1].Network = "udp"
+	c.Entries[1].Network = "udp"
+	v, e = compile(c)
+	if e != nil {
+		t.Fatal(e)
+	}
+	rules = v["route"].(obj)["rules"].([]obj)
+	if strings.Join(rules[0]["network"].([]string), ",") != "tcp,udp" || strings.Join(rules[1]["network"].([]string), ",") != "udp" {
+		t.Fatal(rules)
+	}
+	outs := v["outbounds"].([]obj)
+	if outs[1]["network"] != "udp" {
+		t.Fatal(outs)
+	}
+	c.Exits[1].Network = "both"
+	v, e = compile(c)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, found := v["outbounds"].([]obj)[1]["network"]; found {
+		t.Fatal("both must omit single-valued SOCKS network")
+	}
+	c.Exits[1].Network = "tcp"
+	if _, e = compile(c); e == nil {
+		t.Fatal("UDP through TCP-only exit")
+	}
+	c.Entries[0].Network = "icmp"
+	if _, e = compile(c); e == nil {
+		t.Fatal("invalid entry network")
+	}
+}

@@ -26,6 +26,7 @@ import (
 
 type Exit struct {
 	ID       string `json:"id"`
+	Network  string `json:"network,omitempty"`
 	Kind     string `json:"kind"`
 	Source   string `json:"source"`
 	Server   string `json:"server,omitempty"`
@@ -35,6 +36,7 @@ type Exit struct {
 }
 type Entry struct {
 	ID         string `json:"id"`
+	Network    string `json:"network,omitempty"`
 	Listen     string `json:"listen"`
 	Port       int    `json:"port"`
 	Exit       string `json:"exit"`
@@ -61,6 +63,28 @@ func addr(s string) (netip.Addr, error) {
 }
 func internal(a netip.Addr) bool { return a.IsPrivate() || a.IsLoopback() }
 func validPort(v int) bool       { return v >= 1 && v <= 65535 }
+
+// Existing v0.2 records omit network and must remain TCP-only.
+func mode(n string) string {
+	if n == "" {
+		return "tcp"
+	}
+	return n
+}
+func networks(n string) ([]string, error) {
+	switch mode(n) {
+	case "tcp":
+		return []string{"tcp"}, nil
+	case "udp":
+		return []string{"udp"}, nil
+	case "both":
+		return []string{"tcp", "udp"}, nil
+	default:
+		return nil, errors.New("网络类型必须为 tcp、udp 或 both")
+	}
+}
+func permits(exit, entry string) bool { return mode(exit) == "both" || mode(exit) == mode(entry) }
+
 func compile(c Config) (obj, error) {
 	if len(c.Entries) > 64 || len(c.Exits) > 64 {
 		return nil, errors.New("原型最多64条入口和出口")
@@ -73,6 +97,9 @@ func compile(c Config) (obj, error) {
 		}
 		a, e := addr(x.Source)
 		if e != nil {
+			return nil, e
+		}
+		if _, e := networks(x.Network); e != nil {
 			return nil, e
 		}
 		o := obj{"tag": "out-" + x.ID}
@@ -105,7 +132,9 @@ func compile(c Config) (obj, error) {
 			o["server"] = b.String()
 			o["server_port"] = x.Port
 			o["version"] = "5"
-			o["network"] = "tcp"
+			if mode(x.Network) != "both" {
+				o["network"] = mode(x.Network)
+			}
 			o["username"] = x.Username
 			o["password"] = x.Password
 		default:
@@ -149,12 +178,19 @@ func compile(c Config) (obj, error) {
 		if !ok {
 			return nil, errors.New("关联出口不存在: " + i.Exit)
 		}
+		allowed, e := networks(i.Network)
+		if e != nil {
+			return nil, e
+		}
+		if !permits(x.Network, i.Network) {
+			return nil, errors.New("入口所选数据类型超过出口授权或能力")
+		}
 		src, _ := addr(x.Source)
 		if x.Kind == "direct" && src.Is4() != b.Is4() {
 			return nil, errors.New("直连源地址族须与授权目标匹配")
 		}
 		ins = append(ins, obj{"type": "trojan", "tag": "in-" + i.ID, "listen": a.String(), "listen_port": i.Port, "users": []obj{{"name": i.ID, "password": i.Password}}, "tls": obj{"enabled": true, "certificate_path": i.Cert, "key_path": i.Key}})
-		rules = append(rules, obj{"inbound": []string{"in-" + i.ID}, "ip_cidr": []string{netip.PrefixFrom(b, b.BitLen()).String()}, "port": []int{i.TargetPort}, "network": []string{"tcp"}, "action": "route", "outbound": "out-" + i.Exit})
+		rules = append(rules, obj{"inbound": []string{"in-" + i.ID}, "ip_cidr": []string{netip.PrefixFrom(b, b.BitLen()).String()}, "port": []int{i.TargetPort}, "network": allowed, "action": "route", "outbound": "out-" + i.Exit})
 	}
 	rules = append(rules, obj{"action": "reject"})
 	return obj{"log": obj{"level": "warn"}, "inbounds": ins, "outbounds": outs, "route": obj{"rules": rules}}, nil
@@ -375,13 +411,13 @@ func (i *input) secret(label, old string) string {
 	return v
 }
 func list(c Config) {
-	fmt.Println("入口 ID | 监听 | 出口 | 授权目标")
+	fmt.Println("入口 ID | 监听 | 数据类型 | 出口 | 授权目标")
 	for _, i := range c.Entries {
-		fmt.Printf("%s | %s | %s | %s\n", i.ID, net.JoinHostPort(i.Listen, strconv.Itoa(i.Port)), i.Exit, net.JoinHostPort(i.Target, strconv.Itoa(i.TargetPort)))
+		fmt.Printf("%s | %s | %s | %s | %s\n", i.ID, net.JoinHostPort(i.Listen, strconv.Itoa(i.Port)), mode(i.Network), i.Exit, net.JoinHostPort(i.Target, strconv.Itoa(i.TargetPort)))
 	}
-	fmt.Println("出口 ID | 类型 | 本机源地址 | SOCKS5 下一跳")
+	fmt.Println("出口 ID | 类型 | 数据类型 | 本机源地址 | SOCKS5 下一跳")
 	for _, x := range c.Exits {
-		fmt.Printf("%s | %s | %s | %s\n", x.ID, x.Kind, x.Source, x.Server)
+		fmt.Printf("%s | %s | %s | %s | %s\n", x.ID, x.Kind, mode(x.Network), x.Source, x.Server)
 	}
 }
 func preview(c Config) error {
@@ -417,7 +453,7 @@ func menu(path, core string, c Config) {
 		return true
 	}
 	for !in.end {
-		fmt.Println("\nTunnelLite v0.2 · 授权内部 TCP 服务学习版\n1. 查看入口/出口\n2. 新增或编辑入口\n3. 新增或编辑出口\n4. 删除入口\n5. 删除出口\n6. 配置预览（脱敏）\n7. 核心配置校验\n8. 管理器资源与状态\n9. 启动/停止实验通道（前台）\n10. 生成随机凭据\n0. 退出")
+		fmt.Println("\nTunnelLite v0.3 · 授权内部 TCP/UDP 服务学习版\n1. 查看入口/出口\n2. 新增或编辑入口\n3. 新增或编辑出口\n4. 删除入口\n5. 删除出口\n6. 配置预览（脱敏）\n7. 核心配置校验\n8. 管理器资源与状态\n9. 启动/停止实验通道（前台）\n10. 生成随机凭据\n0. 退出")
 		choice := in.get("请选择", "")
 		switch choice {
 		case "0":
@@ -436,7 +472,8 @@ func menu(path, core string, c Config) {
 				}
 			}
 			i.Listen = in.get("监听私有 IP", i.Listen)
-			i.Port = in.num("监听端口", i.Port)
+			i.Port = in.num("监听端口 (TLS/TCP)", i.Port)
+			i.Network = in.get("数据类型 tcp / udp / both", mode(i.Network))
 			i.Exit = in.get("关联出口 ID", i.Exit)
 			i.Password = in.secret("TLS 协议凭据（首次请填 ≥16位；生成随机凭据可用选项10）", i.Password)
 			i.Cert = in.get("TLS 证书绝对路径", i.Cert)
@@ -462,6 +499,7 @@ func menu(path, core string, c Config) {
 			}
 			x.Kind = in.get("类型 direct / socks5", x.Kind)
 			x.Source = in.get("本机源 IP", x.Source)
+			x.Network = in.get("出口数据类型 tcp / udp / both（SOCKS5 UDP 需上游支持）", mode(x.Network))
 			if x.Kind == "socks5" {
 				x.Server = in.get("授权私有 SOCKS5 上游 IP", x.Server)
 				x.Port = in.num("上游端口", x.Port)
@@ -538,11 +576,30 @@ func menu(path, core string, c Config) {
 	}
 }
 func main() {
-	flag.Usage = func() { fmt.Println("TunnelLite v0.2 · 本机/私网授权学习用途"); flag.PrintDefaults() }
+	flag.Usage = func() { fmt.Println("TunnelLite v0.3 · 本机/私网授权学习用途"); flag.PrintDefaults() }
 	state := flag.String("state", "state.json", "权限0600的状态文件")
 	core := flag.String("core", "", "可信 sing-box 1.14.11 路径")
-	action := flag.String("action", "menu", "menu|preview|check|run|status")
+	action := flag.String("action", "menu", "menu|list|status|preview|check|start|run|version|help")
 	flag.Parse()
+	if flag.NArg() > 1 {
+		fmt.Fprintln(os.Stderr, "只接受一个快捷命令")
+		os.Exit(2)
+	}
+	if flag.NArg() == 1 {
+		if *action != "menu" {
+			fmt.Fprintln(os.Stderr, "快捷命令和 -action 不能同时指定")
+			os.Exit(2)
+		}
+		*action = flag.Arg(0)
+	}
+	switch *action {
+	case "version":
+		fmt.Println("TunnelLite v0.3")
+		return
+	case "help":
+		fmt.Println("tl / tl menu     数字菜单\ntl list / tl status   查看已保存的入口/出口（非实时进程状态）\ntl check  核心配置校验\ntl preview  脱敏配置预览\ntl start / tl run  前台启动（Ctrl+C 停止）\ntl version  版本\ntl help  帮助")
+		return
+	}
 	path, e := filepath.Abs(*state)
 	if e != nil {
 		fmt.Fprintln(os.Stderr, e)
@@ -560,7 +617,7 @@ func main() {
 	switch *action {
 	case "menu":
 		menu(path, *core, c)
-	case "status":
+	case "status", "list":
 		list(c)
 	case "preview":
 		e = preview(c)
@@ -569,7 +626,7 @@ func main() {
 		if e == nil {
 			fmt.Println("真实 sing-box check 通过")
 		}
-	case "run":
+	case "run", "start":
 		e = run(c, *core)
 	default:
 		e = errors.New("未知操作")

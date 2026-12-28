@@ -1,11 +1,15 @@
 PASS: three independent entries/exits created through numeric menu
-PASS: actual sing-box 1.14.11 core config check
+PASS: actual sing-box 1.14.11 core config check (TCP+UDP routes)
+PASS: shortcut preview maps UDP and dual traffic, SOCKS both omits network field
+PASS: version, help, list, preview, check shortcuts
 PASS: sensitive state file mode 0600, preview redacted
 PASS: referenced egress deletion rejected without altering state
 PASS: public target rejected; saved configuration unchanged
+PASS: UDP-only egress refuses dual entry
+PASS: old v0.2 configuration remains TCP only
 --- MENU ---
 
-TunnelLite v0.2 · 授权内部 TCP 服务学习版
+TunnelLite v0.3 · 授权内部 TCP/UDP 服务学习版
 1. 查看入口/出口
 2. 新增或编辑入口
 3. 新增或编辑出口
@@ -17,16 +21,16 @@ TunnelLite v0.2 · 授权内部 TCP 服务学习版
 9. 启动/停止实验通道（前台）
 10. 生成随机凭据
 0. 退出
-请选择: 入口 ID | 监听 | 出口 | 授权目标
-v4 | 127.0.0.1:9443 | direct4 | 127.0.0.1:8080
-v6 | [::1]:9443 | direct6 | [::1]:8080
-s6 | [::1]:9444 | socks6 | [::1]:8080
-出口 ID | 类型 | 本机源地址 | SOCKS5 下一跳
-direct4 | direct | 127.0.0.1 | 
-direct6 | direct | ::1 | 
-socks6 | socks5 | ::1 | ::1
+请选择: 入口 ID | 监听 | 数据类型 | 出口 | 授权目标
+v4 | 127.0.0.1:9443 | both | direct4 | 127.0.0.1:8080
+v6 | [::1]:9443 | udp | direct6 | [::1]:8080
+s6 | [::1]:9444 | both | socks6 | [::1]:8080
+出口 ID | 类型 | 数据类型 | 本机源地址 | SOCKS5 下一跳
+direct4 | direct | both | 127.0.0.1 | 
+direct6 | direct | udp | ::1 | 
+socks6 | socks5 | both | ::1 | ::1
 
-TunnelLite v0.2 · 授权内部 TCP 服务学习版
+TunnelLite v0.3 · 授权内部 TCP/UDP 服务学习版
 1. 查看入口/出口
 2. 新增或编辑入口
 3. 新增或编辑出口
@@ -40,7 +44,7 @@ TunnelLite v0.2 · 授权内部 TCP 服务学习版
 0. 退出
 请选择: 入口 3，出口 3；管理进程堆 0.29 MiB；核心未在本菜单后台运行。
 
-TunnelLite v0.2 · 授权内部 TCP 服务学习版
+TunnelLite v0.3 · 授权内部 TCP/UDP 服务学习版
 1. 查看入口/出口
 2. 新增或编辑入口
 3. 新增或编辑出口
