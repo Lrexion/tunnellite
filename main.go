@@ -35,16 +35,17 @@ type Exit struct {
 	Password string `json:"password,omitempty"`
 }
 type Entry struct {
-	ID         string `json:"id"`
-	Network    string `json:"network,omitempty"`
-	Listen     string `json:"listen"`
-	Port       int    `json:"port"`
-	Exit       string `json:"exit"`
-	Password   string `json:"password"`
-	Cert       string `json:"certificate"`
-	Key        string `json:"key"`
-	Target     string `json:"target"`
-	TargetPort int    `json:"target_port"`
+	Reality    *Reality `json:"reality,omitempty"`
+	ID         string   `json:"id"`
+	Network    string   `json:"network,omitempty"`
+	Listen     string   `json:"listen"`
+	Port       int      `json:"port"`
+	Exit       string   `json:"exit"`
+	Password   string   `json:"password"`
+	Cert       string   `json:"certificate"`
+	Key        string   `json:"key"`
+	Target     string   `json:"target,omitempty"`
+	TargetPort int      `json:"target_port,omitempty"`
 }
 type Config struct {
 	Entries []Entry `json:"entries"`
@@ -85,7 +86,8 @@ func networks(n string) ([]string, error) {
 }
 func permits(exit, entry string) bool { return mode(exit) == "both" || mode(exit) == mode(entry) }
 
-func compile(c Config) (obj, error) {
+func compile(c Config) (obj, error) { return compileSites(c, nil) }
+func compileSites(c Config, ports map[string]int) (obj, error) {
 	if len(c.Entries) > 64 || len(c.Exits) > 64 {
 		return nil, errors.New("原型最多64条入口和出口")
 	}
@@ -95,18 +97,21 @@ func compile(c Config) (obj, error) {
 		if !validID.MatchString(x.ID) || exits[x.ID].ID != "" {
 			return nil, fmt.Errorf("出口 ID 无效或重复: %s", x.ID)
 		}
+		auto := x.Kind == "direct" && x.Source == "auto"
 		a, e := addr(x.Source)
-		if e != nil {
+		if !auto && e != nil {
 			return nil, e
 		}
 		if _, e := networks(x.Network); e != nil {
 			return nil, e
 		}
 		o := obj{"tag": "out-" + x.ID}
-		if a.Is4() {
-			o["inet4_bind_address"] = a.String()
-		} else {
-			o["inet6_bind_address"] = a.String()
+		if !auto {
+			if a.Is4() {
+				o["inet4_bind_address"] = a.String()
+			} else {
+				o["inet6_bind_address"] = a.String()
+			}
 		}
 		switch x.Kind {
 		case "direct":
@@ -143,6 +148,7 @@ func compile(c Config) (obj, error) {
 		exits[x.ID] = x
 		outs = append(outs, o)
 	}
+	external := []string{}
 	ids, ep := map[string]bool{}, map[string]bool{}
 	for _, i := range c.Entries {
 		if !validID.MatchString(i.ID) || ids[i.ID] {
@@ -150,18 +156,14 @@ func compile(c Config) (obj, error) {
 		}
 		ids[i.ID] = true
 		a, e := addr(i.Listen)
-		if e != nil {
+		if e != nil && !(a.IsUnspecified() && !a.Is4In6() && a.Zone() == "") {
 			return nil, e
 		}
-		b, e := addr(i.Target)
-		if e != nil {
-			return nil, e
+		if !validPort(i.Port) {
+			return nil, errors.New("监听端口必须为 1–65535")
 		}
-		if !internal(a) || !internal(b) {
-			return nil, errors.New("教学版仅在私有地址或本机监听并访问授权私有服务")
-		}
-		if i.Port < 1024 || !validPort(i.Port) || !validPort(i.TargetPort) {
-			return nil, errors.New("入口使用1024–65535非特权端口，目标端口必须有效")
+		if !a.IsLoopback() {
+			external = append(external, "in-"+i.ID)
 		}
 		endpoint := net.JoinHostPort(a.String(), strconv.Itoa(i.Port))
 		if ep[endpoint] {
@@ -185,21 +187,42 @@ func compile(c Config) (obj, error) {
 		if !permits(x.Network, i.Network) {
 			return nil, errors.New("入口所选数据类型超过出口授权或能力")
 		}
-		src, _ := addr(x.Source)
-		if x.Kind == "direct" && src.Is4() != b.Is4() {
-			return nil, errors.New("直连源地址族须与授权目标匹配")
+		if i.Reality != nil {
+			port := ports[i.ID]
+			if port == 0 {
+				port = 443
+			} // placeholder for preview and offline check only
+			inbound, err := i.realityInbound(port)
+			if err != nil {
+				return nil, err
+			}
+			ins = append(ins, inbound)
+		} else {
+			ins = append(ins, obj{"type": "trojan", "tag": "in-" + i.ID, "listen": a.String(), "listen_port": i.Port, "users": []obj{{"name": i.ID, "password": i.Password}}, "tls": obj{"enabled": true, "certificate_path": i.Cert, "key_path": i.Key}})
 		}
-		ins = append(ins, obj{"type": "trojan", "tag": "in-" + i.ID, "listen": a.String(), "listen_port": i.Port, "users": []obj{{"name": i.ID, "password": i.Password}}, "tls": obj{"enabled": true, "certificate_path": i.Cert, "key_path": i.Key}})
-		rules = append(rules, obj{"inbound": []string{"in-" + i.ID}, "ip_cidr": []string{netip.PrefixFrom(b, b.BitLen()).String()}, "port": []int{i.TargetPort}, "network": allowed, "action": "route", "outbound": "out-" + i.Exit})
+		tags := []string{"in-" + i.ID}
+		rule := obj{"inbound": tags, "network": allowed, "action": "route", "outbound": "out-" + i.Exit}
+		rules = append(rules, rule)
 	}
 	rules = append(rules, obj{"action": "reject"})
-	return obj{"log": obj{"level": "warn"}, "inbounds": ins, "outbounds": outs, "route": obj{"rules": rules}}, nil
+	cfg := obj{"log": obj{"level": "warn"}, "inbounds": ins, "outbounds": outs, "route": obj{"rules": rules}}
+	if len(external) > 0 {
+		// Resolve hostnames before enforcing the VPS network boundary.
+		guard := []obj{
+			{"inbound": external, "action": "resolve", "server": "system"},
+			{"inbound": external, "ip_is_private": true, "action": "reject"},
+			{"inbound": external, "ip_cidr": []string{"0.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/3", "::/128", "::1/128", "fe80::/10", "ff00::/8"}, "action": "reject"},
+		}
+		cfg["route"] = obj{"rules": append(guard, rules...)}
+		cfg["dns"] = obj{"servers": []obj{{"type": "local", "tag": "system"}}}
+	}
+	return cfg, nil
 }
 func redact(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
 		for k, a := range t {
-			if k == "password" {
+			if k == "password" || k == "uuid" || k == "private_key" || k == "short_id" {
 				t[k] = "***"
 			} else {
 				t[k] = redact(a)
@@ -241,6 +264,34 @@ func load(path string) (Config, error) {
 	if d.Decode(new(any)) != io.EOF {
 		return c, errors.New("状态文件含无效尾部")
 	}
+	// Old records used a mandatory target. Normalize them before any command
+	// can start a node, and drop the legacy fields on the next save.
+	migrated := false
+	for j := range c.Entries {
+		i := &c.Entries[j]
+		if i.Target == "" && i.TargetPort == 0 {
+			continue
+		}
+		migrated = true
+		old, err := addr(i.Listen)
+		if err != nil {
+			return c, err
+		}
+		i.Listen = "0.0.0.0"
+		if old.Is6() {
+			i.Listen = "::"
+		}
+		i.Target = ""
+		i.TargetPort = 0
+		for n := range c.Exits {
+			if c.Exits[n].ID == i.Exit && c.Exits[n].Kind == "direct" {
+				c.Exits[n].Source = "auto"
+			}
+		}
+	}
+	if migrated {
+		fmt.Fprintln(os.Stderr, "旧入口已改为全网卡监听，客户端可指定外网目标。运行前请检查 tl list 和防火墙。")
+	}
 	_, e = compile(c)
 	return c, e
 }
@@ -267,8 +318,8 @@ func atomicJSON(path string, v any) error {
 	}
 	return os.Rename(f.Name(), path)
 }
-func prepare(c Config) (string, error) {
-	cfg, e := compile(c)
+func prepare(c Config, ports map[string]int) (string, error) {
+	cfg, e := compileSites(c, ports)
 	if e != nil {
 		return "", e
 	}
@@ -319,7 +370,14 @@ func check(c Config, core string) error {
 	if e != nil {
 		return e
 	}
-	f, e := prepare(c)
+	for _, i := range c.Entries {
+		if i.Reality != nil {
+			if _, err := i.siteCertificate(); err != nil {
+				return err
+			}
+		}
+	}
+	f, e := prepare(c, nil)
 	if e != nil {
 		return e
 	}
@@ -333,7 +391,23 @@ func run(c Config, core string) error {
 	if e != nil {
 		return e
 	}
-	f, e := prepare(c)
+	ports := map[string]int{}
+	for _, i := range c.Entries {
+		if i.Reality == nil {
+			continue
+		}
+		cert, err := i.siteCertificate()
+		if err != nil {
+			return err
+		}
+		port, closeSite, err := startSite(cert)
+		if err != nil {
+			return err
+		}
+		defer closeSite()
+		ports[i.ID] = port
+	}
+	f, e := prepare(c, ports)
 	if e != nil {
 		return e
 	}
@@ -348,7 +422,7 @@ func run(c Config, core string) error {
 	cmd.WaitDelay = 3 * time.Second
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	fmt.Println("核心配置通过，启动授权实验通道；Ctrl+C 停止。")
+	fmt.Println("核心配置通过，启动节点；Ctrl+C 停止。")
 	e = cmd.Run()
 	if ctx.Err() != nil {
 		return nil
@@ -411,9 +485,13 @@ func (i *input) secret(label, old string) string {
 	return v
 }
 func list(c Config) {
-	fmt.Println("入口 ID | 监听 | 数据类型 | 出口 | 授权目标")
+	fmt.Println("入口 ID | 监听 | 数据类型 | 出口 | 目标 | 协议")
 	for _, i := range c.Entries {
-		fmt.Printf("%s | %s | %s | %s | %s\n", i.ID, net.JoinHostPort(i.Listen, strconv.Itoa(i.Port)), mode(i.Network), i.Exit, net.JoinHostPort(i.Target, strconv.Itoa(i.TargetPort)))
+		kind := "Trojan / TLS"
+		if i.Reality != nil {
+			kind = "VLESS / Reality"
+		}
+		fmt.Printf("%s | %s | %s | %s | %s | %s\n", i.ID, net.JoinHostPort(i.Listen, strconv.Itoa(i.Port)), mode(i.Network), i.Exit, "客户端指定", kind)
 	}
 	fmt.Println("出口 ID | 类型 | 数据类型 | 本机源地址 | SOCKS5 下一跳")
 	for _, x := range c.Exits {
@@ -453,17 +531,27 @@ func menu(path, core string, c Config) {
 		return true
 	}
 	for !in.end {
-		fmt.Println("\nTunnelLite v0.3 · 授权内部 TCP/UDP 服务学习版\n1. 查看入口/出口\n2. 新增或编辑入口\n3. 新增或编辑出口\n4. 删除入口\n5. 删除出口\n6. 配置预览（脱敏）\n7. 核心配置校验\n8. 管理器资源与状态\n9. 启动/停止实验通道（前台）\n10. 生成随机凭据\n0. 退出")
+		dashboard(c, core)
 		choice := in.get("请选择", "")
 		switch choice {
 		case "0":
 			return
 		case "1":
 			list(c)
-		case "2":
+		case "12":
+			showClient(&in, c)
+		case "2", "11":
+			quick := choice == "11"
 			d := clone()
-			id := in.get("入口 ID", "")
-			i := Entry{ID: id, Listen: "127.0.0.1", Port: 9443, TargetPort: 8080}
+			if !quick && len(c.Exits) == 0 {
+				fmt.Println("请先添加出口，或选 11 快速创建")
+				continue
+			}
+			id := pick(&in, c, true, "入口", "")
+			if id == "/" || id == "" {
+				continue
+			}
+			i := Entry{ID: id, Listen: "0.0.0.0", Port: 9443, Network: "both"}
 			idx := -1
 			for j, v := range d.Entries {
 				if v.ID == id {
@@ -471,25 +559,76 @@ func menu(path, core string, c Config) {
 					idx = j
 				}
 			}
-			i.Listen = in.get("监听私有 IP", i.Listen)
+			if quick {
+				taken := idx >= 0
+				for _, x := range c.Exits {
+					if x.ID == id {
+						taken = true
+						break
+					}
+				}
+				if taken || !validID.MatchString(id) {
+					fmt.Println("请使用未占用的 ID（1–40 位字母、数字、下划线或短横线）")
+					continue
+				}
+				protocol := in.get("1 普通 TLS   2 Reality 自有站点   0 返回", "1")
+				if protocol == "2" {
+					if err := i.initReality(in.get("自有证书域名", "")); err != nil {
+						fmt.Println(err)
+						continue
+					}
+				} else if protocol != "1" {
+					continue
+				}
+			}
+			i.Listen = in.get("监听 IP", i.Listen)
 			i.Port = in.num("监听端口 (TLS/TCP)", i.Port)
 			i.Network = in.get("数据类型 tcp / udp / both", mode(i.Network))
-			i.Exit = in.get("关联出口 ID", i.Exit)
-			i.Password = in.secret("TLS 协议凭据（首次请填 ≥16位；生成随机凭据可用选项10）", i.Password)
+			if quick {
+				i.Exit = id
+				d.Exits = append(d.Exits, Exit{ID: id, Kind: "direct", Source: in.get("直连出口 · 源 IP 或 auto", "auto"), Network: i.Network})
+			} else {
+				i.Exit = pick(&in, c, false, "关联出口", i.Exit)
+				if i.Exit == "/" {
+					continue
+				}
+			}
+			if i.Reality == nil {
+				i.Password = in.secret("TLS 凭据（首次填 ≥16 位，可用选项 10 生成）", i.Password)
+			} else if !quick {
+				r := *i.Reality
+				r.Domain = in.get("自有证书域名", r.Domain)
+				i.Reality = &r
+			}
 			i.Cert = in.get("TLS 证书绝对路径", i.Cert)
 			i.Key = in.get("TLS 私钥绝对路径", i.Key)
-			i.Target = in.get("授权私有目标 IP", i.Target)
-			i.TargetPort = in.num("授权目标端口", i.TargetPort)
 			if idx < 0 {
 				d.Entries = append(d.Entries, i)
 			} else {
 				d.Entries[idx] = i
 			}
-			save(d)
+			if i.Reality != nil {
+				if _, err := i.siteCertificate(); err != nil {
+					fmt.Println("站点证书错误", err)
+					continue
+				}
+			}
+			if quick {
+				fmt.Printf("确认新建 %s · %s → 客户端指定 (%s)\n", id, net.JoinHostPort(i.Listen, strconv.Itoa(i.Port)), i.Network)
+				if !strings.EqualFold(in.get("保存入口和同名出口？y/N", "n"), "y") {
+					continue
+				}
+			}
+			if save(d) {
+				fmt.Println("选 12 查看客户端参数")
+			}
 		case "3":
 			d := clone()
-			id := in.get("出口 ID", "")
-			x := Exit{ID: id, Kind: "direct", Source: "127.0.0.1"}
+			id := pick(&in, c, false, "出口", "")
+			if id == "/" || id == "" {
+				continue
+			}
+			x := Exit{ID: id, Kind: "direct", Source: "auto", Network: "both"}
 			idx := -1
 			for j, v := range d.Exits {
 				if v.ID == id {
@@ -498,7 +637,10 @@ func menu(path, core string, c Config) {
 				}
 			}
 			x.Kind = in.get("类型 direct / socks5", x.Kind)
-			x.Source = in.get("本机源 IP", x.Source)
+			if x.Kind == "socks5" && x.Source == "auto" {
+				x.Source = "127.0.0.1"
+			}
+			x.Source = in.get("本机源 IP（直连支持 auto）", x.Source)
 			x.Network = in.get("出口数据类型 tcp / udp / both（SOCKS5 UDP 需上游支持）", mode(x.Network))
 			if x.Kind == "socks5" {
 				x.Server = in.get("授权私有 SOCKS5 上游 IP", x.Server)
@@ -519,7 +661,10 @@ func menu(path, core string, c Config) {
 			save(d)
 		case "4", "5":
 			d := clone()
-			id := in.get("删除 ID", "")
+			id := pick(&in, c, choice == "4", "删除", "")
+			if id == "/" {
+				continue
+			}
 			found := false
 			if choice == "4" {
 				for j, v := range d.Entries {
@@ -539,7 +684,13 @@ func menu(path, core string, c Config) {
 				}
 			}
 			if found {
-				save(d)
+				if _, err := compile(d); err != nil {
+					fmt.Println("拒绝保存:", err)
+					continue
+				}
+				if strings.EqualFold(in.get("确认删除 "+id+"？y/N", "n"), "y") {
+					save(d)
+				}
 			} else {
 				fmt.Println("未找到该 ID")
 			}
@@ -558,7 +709,8 @@ func menu(path, core string, c Config) {
 			runtime.ReadMemStats(&m)
 			fmt.Printf("入口 %d，出口 %d；管理进程堆 %.2f MiB；核心未在本菜单后台运行。\n", len(c.Entries), len(c.Exits), float64(m.HeapAlloc)/1048576)
 		case "9":
-			if in.get("输入 RUN 确认仅连接你授权的私网服务", "") == "RUN" {
+			list(c)
+			if in.get("输入 RUN 确认启动以上监听", "") == "RUN" {
 				if e := run(c, core); e != nil {
 					fmt.Println("核心退出:", e)
 				}
@@ -576,7 +728,7 @@ func menu(path, core string, c Config) {
 	}
 }
 func main() {
-	flag.Usage = func() { fmt.Println("TunnelLite v0.3 · 本机/私网授权学习用途"); flag.PrintDefaults() }
+	flag.Usage = func() { fmt.Println("TunnelLite v0.4 · 个人公网节点"); flag.PrintDefaults() }
 	state := flag.String("state", "state.json", "权限0600的状态文件")
 	core := flag.String("core", "", "可信 sing-box 1.14.11 路径")
 	action := flag.String("action", "menu", "menu|list|status|preview|check|start|run|version|help")
@@ -594,7 +746,7 @@ func main() {
 	}
 	switch *action {
 	case "version":
-		fmt.Println("TunnelLite v0.3")
+		fmt.Println("TunnelLite v0.4")
 		return
 	case "help":
 		fmt.Println("tl / tl menu     数字菜单\ntl list / tl status   查看已保存的入口/出口（非实时进程状态）\ntl check  核心配置校验\ntl preview  脱敏配置预览\ntl start / tl run  前台启动（Ctrl+C 停止）\ntl version  版本\ntl help  帮助")

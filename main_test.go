@@ -7,7 +7,7 @@ import (
 )
 
 func valid() Config {
-	return Config{Exits: []Exit{{ID: "o4", Kind: "direct", Source: "127.0.0.1"}, {ID: "o6", Kind: "socks5", Source: "::1", Server: "::1", Port: 1080, Username: "u", Password: "secret"}}, Entries: []Entry{{ID: "a", Listen: "127.0.0.1", Port: 9443, Exit: "o4", Password: "test-password-123", Cert: "/lab/cert", Key: "/lab/key", Target: "127.0.0.1", TargetPort: 8080}, {ID: "b", Listen: "::1", Port: 9443, Exit: "o6", Password: "test-password-123", Cert: "/lab/cert", Key: "/lab/key", Target: "::1", TargetPort: 8080}}}
+	return Config{Exits: []Exit{{ID: "o4", Kind: "direct", Source: "127.0.0.1"}, {ID: "o6", Kind: "socks5", Source: "::1", Server: "::1", Port: 1080, Username: "u", Password: "secret"}}, Entries: []Entry{{ID: "a", Listen: "127.0.0.1", Port: 9443, Exit: "o4", Password: "test-password-123", Cert: "/lab/cert", Key: "/lab/key"}, {ID: "b", Listen: "::1", Port: 9443, Exit: "o6", Password: "test-password-123", Cert: "/lab/cert", Key: "/lab/key"}}}
 }
 func TestCompile(t *testing.T) {
 	v, e := compile(valid())
@@ -26,7 +26,7 @@ func TestCompile(t *testing.T) {
 	}
 }
 func TestReject(t *testing.T) {
-	cases := []func(*Config){func(c *Config) { c.Entries[0].Listen = "0.0.0.0" }, func(c *Config) { c.Entries[0].Listen = "8.8.8.8" }, func(c *Config) { c.Entries[1].Listen = "127.0.0.1" }, func(c *Config) { c.Exits[1].Server = "127.0.0.1" }, func(c *Config) { c.Exits[1].Server = "2001:4860:4860::8888" }, func(c *Config) { c.Entries[0].Target = "::1" }, func(c *Config) { c.Entries[0].Target = "8.8.8.8" }, func(c *Config) { c.Entries[0].Exit = "unknown" }, func(c *Config) { c.Entries[0].Password = "short" }, func(c *Config) { c.Exits[1].Password = "" }}
+	cases := []func(*Config){func(c *Config) { c.Entries[0].Listen = "invalid" }, func(c *Config) { c.Entries[0].Listen = "224.0.0.1" }, func(c *Config) { c.Entries[1].Listen = "127.0.0.1" }, func(c *Config) { c.Exits[1].Server = "127.0.0.1" }, func(c *Config) { c.Exits[1].Server = "2001:4860:4860::8888" }, func(c *Config) { c.Entries[0].Port = 0 }, func(c *Config) { c.Entries[0].Port = 65536 }, func(c *Config) { c.Entries[0].Exit = "unknown" }, func(c *Config) { c.Entries[0].Password = "short" }, func(c *Config) { c.Exits[1].Password = "" }}
 	for i, f := range cases {
 		c := valid()
 		f(&c)

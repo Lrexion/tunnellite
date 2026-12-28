@@ -10,9 +10,9 @@ with tempfile.TemporaryDirectory(prefix='tunnellite-cli-') as d:
  # Enter two exits and three independently assigned inbound profiles through the actual menu.
  r=seq('3','direct4','direct','127.0.0.1','both','3','direct6','direct','::1','udp',
        '3','socks6','socks5','::1','both','::1',1080,'test-user','test-password',
-       '2','v4','127.0.0.1',9443,'both','direct4','test-entry-password-1',cert,key,'127.0.0.1',8080,
-       '2','v6','::1',9443,'udp','direct6','test-entry-password-2',cert,key,'::1',8080,
-       '2','s6','::1',9444,'both','socks6','test-entry-password-3',cert,key,'::1',8080,
+       '2','v4','127.0.0.1',9443,'both','direct4','test-entry-password-1',cert,key,
+       '2','v6','::1',9443,'udp','direct6','test-entry-password-2',cert,key,
+       '2','s6','::1',9444,'both','socks6','test-entry-password-3',cert,key,
        '1','6','7','8','0')
  assert r.stdout.count('草稿已保存')==6, r.stdout
  assert '真实 sing-box check 通过' in r.stdout, r.stdout
@@ -25,23 +25,39 @@ with tempfile.TemporaryDirectory(prefix='tunnellite-cli-') as d:
  print('PASS: actual sing-box 1.14.11 core config check (TCP+UDP routes)')
  out=json.loads(cli('preview').stdout);assert out['route']['rules'][0]['network']==['tcp','udp'];assert out['route']['rules'][1]['network']==['udp'];assert 'network' not in out['outbounds'][2]
  print('PASS: shortcut preview maps UDP and dual traffic, SOCKS both omits network field')
- assert 'v0.3' in cli('version').stdout and 'tl start' in cli('help').stdout and 'direct4' in cli('list').stdout;assert '真实 sing-box check 通过' in cli('check').stdout
+ assert 'v0.4' in cli('version').stdout and 'tl start' in cli('help').stdout and 'direct4' in cli('list').stdout;assert '真实 sing-box check 通过' in cli('check').stdout
  print('PASS: version, help, list, preview, check shortcuts')
  print('PASS: sensitive state file mode 0600, preview redacted')
  # Reject removal when still referenced; original state unchanged.
  prev=state.read_bytes();r=seq('5','direct4','0')
  assert '拒绝保存' in r.stdout and state.read_bytes()==prev
  print('PASS: referenced egress deletion rejected without altering state')
- # Entry uniqueness and strict target validation tested by Go tests.
- r=seq('2','v4','127.0.0.1',9443,'both','direct4','','','', '8.8.8.8',8080,'0')
+ r=seq('2','v4','invalid',9443,'both','direct4','','','','0')
  assert '拒绝保存' in r.stdout and state.read_bytes()==prev
- print('PASS: public target rejected; saved configuration unchanged')
- r=seq('2','v6','::1',9443,'both','direct6','','','','::1',8080,'0')
+ print('PASS: invalid listener rejected without changing state')
+ r=seq('2','v6','::1',9443,'both','direct6','','','','0')
  assert '拒绝保存' in r.stdout and state.read_bytes()==prev
  print('PASS: UDP-only egress refuses dual entry')
  legacy={k:[{key:v for key,v in row.items() if key!='network'} for row in rows] for k,rows in c.items()}
- state.write_text(json.dumps(legacy));legacy_cfg=json.loads(cli('preview').stdout);assert all(rule.get('network')==['tcp'] for rule in legacy_cfg['route']['rules'][:-1]);assert legacy_cfg['outbounds'][2]['network']=='tcp'
+ for entry in legacy["entries"]:
+  entry.update(target=entry["listen"],target_port=8080)
+ state.write_text(json.dumps(legacy))
+ legacy_cfg=json.loads(cli('preview').stdout)
+ routes=[rule for rule in legacy_cfg["route"]["rules"] if rule["action"]=="route"]
+ assert len(routes)==3 and all(rule["network"]==["tcp"] and "ip_cidr" not in rule and "port" not in rule for rule in routes)
+ assert legacy_cfg["outbounds"][2]["network"]=="tcp"
+ assert [node["listen"] for node in legacy_cfg["inbounds"]]==["0.0.0.0","::","::"]
+ assert "inet4_bind_address" not in legacy_cfg["outbounds"][0]
+ assert "真实 sing-box check 通过" in cli("check").stdout
+ print("PASS: old fixed targets migrate to wildcard listeners and client-selected destinations")
  print('PASS: old v0.2 configuration remains TCP only')
+ state.write_bytes(prev)
+ r=seq(11,"public",1,"","","","","fresh-test-password",cert,key,"y",7,0)
+ assert "真实 sing-box check 通过" in r.stdout
+ node=json.loads(state.read_text())["entries"][-1]
+ assert node["listen"]=="0.0.0.0" and "target" not in node and node["network"]=="both"
+ assert "fresh-test-password" not in r.stdout
+ print("PASS: default public wizard and core check")
  state.write_bytes(prev)
  # Print non-secret actual CLI excerpt for report.
  print('--- MENU ---')
