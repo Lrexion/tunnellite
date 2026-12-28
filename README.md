@@ -1,4 +1,4 @@
-# TunnelLite v0.5 · 个人 VPS 节点
+# TunnelLite v0.5.1 · 个人 VPS 节点
 
 基于官方 sing-box 1.14.11。新建节点默认监听所有 IPv4 网卡的 起始端口 9443，使用系统自动选择的直连出口。认证后的客户端可以指定不同的外网域名、IP 和端口。支持 TCP 和 UDP 数据报。
 
@@ -9,16 +9,16 @@
 在自己的 Linux VPS（x86_64 / ARM64）上执行：
 
 ```bash
-f=$(mktemp) && curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/Lrexion/tunnellite/main/install.sh -o "$f" && echo "f0e978ad0e70e5e973838ff28ba31431aef74754c7a173324b91b13cc380ab11  $f" | sha256sum -c && bash "$f"
+f=$(mktemp) && curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/Lrexion/tunnellite/main/install.sh -o "$f" && echo "26365ab59b040483fc369e8da2fe1c8fe2700ed26ceebaaaa528d889f8c5f658  $f" | sha256sum -c && bash "$f"
 ```
 
 无需 root、不会修改防火墙或 systemd、不自动打开通道。安装器下载固定版本官方核心并校验 SHA-256，按 CPU 选择预编译管理器。重装保留本地状态。安装后输入 `tl` 进入菜单（若 PATH 尚未包括用户 bin 目录，使用 `~/.local/bin/tl` 或执行 `export PATH="$HOME/.local/bin:$PATH"`）。旧记录没有 network 字段时仍按 TCP-only 解释。
 
 ## 批量部署
 
-想自动申请证书并开机自启，建议在使用 systemd 的 Debian / Ubuntu VPS 上以 root 安装并始终用同一账号管理。程序和状态按账号隔离。先将域名 A 记录指向 VPS，若设置 AAAA 记录也要确保 IPv6 监听和解析可达。直连协议使用 DNS 解析模式。请勿把状态文件、分享链接、二维码或验证令牌发给别人。
+想自动申请证书并开机自启，建议在使用 systemd 的 Debian / Ubuntu VPS 上以 root 安装并始终用同一账号管理。程序和状态按账号隔离。Cloudflare 自动模式只需已有激活域名，手动模式请提前将域名解析到 VPS。请勿把状态文件、分享链接、二维码或验证令牌发给别人。
 
-1. 运行 `tl` 选 **13**，输入 `1,3,6` 或 `all`。填写节点组名称和自己的域名。按输入顺序分配端口，每个节点生成独立随机凭据和直连出口。
+1. 运行 `tl` 选 **13**，输入 `1,3,6` 或 `all`。节点组名称可直接回车。在域名提示处回车进入 Cloudflare 向导，已有可用证书时回车复用，输入 `cf` 可重新选域名。也可填写已解析的完整域名。按输入顺序分配端口，每个节点生成独立随机凭据和直连出口。
 2. 确认端口后选择证书方式。程序校验证书、私钥、域名和核心配置，全部通过才保存节点。证书签发和软件包安装独立生效。
 3. 按菜单显示的协议和端口放行安全组及防火墙，尽量限制客户端来源。选 **15 → 1** 启动服务并开启自启。修改配置后选 **15 → 2** 重启。前台测试用 **9**，避免与后台服务抢占端口。
 4. 选 **18** 查看单个节点的链接和终端二维码，或选 **19** 输出全部链接。输入 `SHOW` 才显示凭据。客户端需支持相应协议和 URI 格式，部分客户端需要按 **12** 的参数手动填写。
@@ -32,7 +32,15 @@ f=$(mktemp) && curl -fsSL --proto '=https' --proto-redir '=https' https://raw.gi
 | 5 | VLESS + WebSocket + TLS，路径 `/ws` | 9447/TCP |
 | 6 | NaiveProxy HTTPS，用户名为节点 ID | 9448/TCP |
 
-## 证书与续签
+## Cloudflare 自动向导
+
+例如单独创建 Hysteria2，选择 **13 → 4**，在组名和域名处各按一次回车。首次配置需要 root 和 systemd。
+
+1. 选择限定域名的 API Token（推荐，需 Zone Read 和 DNS Edit 权限），或登录邮箱加 Global API Key。凭据只在 VPS 终端输入，不要发到聊天里。
+2. 按编号选择已激活的域名。向导自动生成新子域名。核对检测出的公网 IP，尤其是有 NAT 或出站代理时，必要时手填正确的 IPv4 或 IPv6。输入证书通知邮箱。
+3. 确认端口和签发后，程序使用 Certbot DNS-01 签发证书，校验节点，再新增一条仅 DNS 的 A 或 AAAA 记录，不覆盖已有记录。自动续签所需凭据保存在 `/etc/letsencrypt/tunnellite/<节点域名>.ini`，权限 0600。删除节点或卸载不会删除 DNS、证书和续签文件。若签发成功但解析写入失败，证书会保留，可手动补齐解析并导入证书。
+
+## 手动域名的证书与续签
 
 - **1 HTTP-01** 使用 Certbot standalone。签发和后续续签时公网 TCP 80 必须可达且没有其他进程占用。
 - **2 Cloudflare DNS-01** 在 VPS 上以 root 创建权限 0600 的 `/root/cloudflare.ini`，文件中写入 `dns_cloudflare_api_token = 你的令牌`，令牌权限限制在相应区域的 DNS 编辑和区域读取。续签需要保留文件。此方式无需开放 80 端口。

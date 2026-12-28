@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory(prefix='tunnellite-cli-') as d:
  print('PASS: actual sing-box 1.14.11 core config check (TCP+UDP routes)')
  out=json.loads(cli('preview').stdout);assert out['route']['rules'][0]['network']==['tcp','udp'];assert out['route']['rules'][1]['network']==['udp'];assert 'network' not in out['outbounds'][2]
  print('PASS: shortcut preview maps UDP and dual traffic, SOCKS both omits network field')
- assert 'v0.5' in cli('version').stdout and 'tl start' in cli('help').stdout and 'direct4' in cli('list').stdout;assert '真实 sing-box check 通过' in cli('check').stdout
+ assert 'v0.5.1' in cli('version').stdout and 'tl start' in cli('help').stdout and 'direct4' in cli('list').stdout;assert '真实 sing-box check 通过' in cli('check').stdout
  print('PASS: version, help, list, preview, check shortcuts')
  print('PASS: sensitive state file mode 0600, preview redacted')
  # Reject removal when still referenced; original state unchanged.

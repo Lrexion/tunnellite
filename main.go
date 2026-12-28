@@ -429,6 +429,7 @@ func run(c Config, core string) error {
 }
 
 type input struct {
+	tty *os.File
 	r   *bufio.Scanner
 	end bool
 }
@@ -457,16 +458,20 @@ func (i *input) num(label string, old int) int {
 	return n
 }
 func (i *input) secret(label, old string) string {
-	fmt.Printf("%s（回车保留已有值）: ", label)
+	if old == "" {
+		fmt.Printf("%s: ", label)
+	} else {
+		fmt.Printf("%s（回车保留已有值）: ", label)
+	}
 	hidden := false
-	if info, e := os.Stdin.Stat(); e == nil && info.Mode()&os.ModeCharDevice != 0 {
+	if i.tty != nil {
 		cmd := exec.Command("stty", "-echo")
-		cmd.Stdin = os.Stdin
+		cmd.Stdin = i.tty
 		if cmd.Run() == nil {
 			hidden = true
 		}
 		if hidden {
-			defer func() { cmd := exec.Command("stty", "echo"); cmd.Stdin = os.Stdin; _ = cmd.Run(); fmt.Println() }()
+			defer func() { cmd := exec.Command("stty", "echo"); cmd.Stdin = i.tty; _ = cmd.Run(); fmt.Println() }()
 		} else {
 			fmt.Println("无法关闭终端回显，请改用受保护的本地配置文件；本次不读入密码")
 			return old
@@ -506,6 +511,9 @@ func preview(c Config) error {
 }
 func menu(path, core string, c Config) {
 	in := input{r: bufio.NewScanner(os.Stdin)}
+	if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
+		in.tty = os.Stdin
+	}
 	clone := func() Config {
 		return Config{Entries: append([]Entry{}, c.Entries...), Exits: append([]Exit{}, c.Exits...)}
 	}
@@ -743,7 +751,7 @@ func menu(path, core string, c Config) {
 	}
 }
 func main() {
-	flag.Usage = func() { fmt.Println("TunnelLite v0.5 · 个人公网节点"); flag.PrintDefaults() }
+	flag.Usage = func() { fmt.Println("TunnelLite v0.5.1 · 个人公网节点"); flag.PrintDefaults() }
 	state := flag.String("state", "state.json", "权限0600的状态文件")
 	core := flag.String("core", "", "可信 sing-box 1.14.11 路径")
 	action := flag.String("action", "menu", "menu|list|status|preview|check|start|run|version|help")
@@ -761,7 +769,7 @@ func main() {
 	}
 	switch *action {
 	case "version":
-		fmt.Println("TunnelLite v0.5")
+		fmt.Println("TunnelLite v0.5.1")
 		return
 	case "help":
 		fmt.Println("tl / tl menu     数字菜单\ntl list / tl status   查看已保存的入口/出口（非实时进程状态）\ntl check  核心配置校验\ntl preview  脱敏配置预览\ntl start / tl run  前台启动（Ctrl+C 停止）\ntl version  版本\ntl help  帮助")

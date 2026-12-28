@@ -7,7 +7,7 @@ trap 'rm -rf -- "$testhome"' EXIT
 export HOME="$testhome" TL_FIXTURE="$PWD"
 bash install.sh --check-only --core-archive "$1"
 tl="$HOME/.local/bin/tl"
-"$tl" version | grep 'v0.5'
+"$tl" version | grep 'v0.5.1'
 mkdir "$HOME/mock"
 cat > "$HOME/mock/curl" <<'MOCK'
 #!/usr/bin/env bash
@@ -24,7 +24,7 @@ grep FAILED "$HOME/output"
 rm "$HOME/tamper"
 printf '16\ny\n' | "$tl" > "$HOME/output"
 grep 'install.sh: OK' "$HOME/output"
-"$tl" version | grep v0.5
+"$tl" version | grep v0.5.1
 state="$HOME/.local/share/tunnellite/state.json"
 echo '{}' > "$state"; chmod 600 "$state"
 printf '17\nDELETE\n' | "$tl" > "$HOME/output"

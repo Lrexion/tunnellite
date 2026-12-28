@@ -7,6 +7,7 @@ import (
 	"github.com/skip2/go-qrcode"
 	"net"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 )
@@ -150,12 +151,73 @@ func batch(in *input, c *Config, core string) error {
 		return err
 	}
 	prefix := in.get("节点组名称", "vps")
-	domain := in.get("证书域名", "")
-	if !domainPattern.MatchString(domain) || len(domain) > 253 {
-		return fmt.Errorf("域名无效")
+	var plan *cfPlan
+	var cert, key, domain string
+	listenDefault := "0.0.0.0"
+	for j := len(c.Entries) - 1; j >= 0; j-- {
+		e := c.Entries[j]
+		if e.domain() == "" {
+			continue
+		}
+		if _, err := e.siteCertificate(); err != nil {
+			continue
+		}
+		domain = e.domain()
+		cert = e.Cert
+		key = e.Key
+		listenDefault = e.Listen
+		break
 	}
-	listen := in.get("监听 IP", "0.0.0.0")
-	start := in.num("起始端口（按选择顺序递增）", 9443)
+	for {
+		prompt := "域名（回车自动从 Cloudflare 选择，或填写已解析域名，0 返回）"
+		if domain != "" {
+			prompt = "域名（回车复用现有证书，cf 新建，0 返回）"
+		}
+		choice := strings.ToLower(in.get(prompt, domain))
+		if in.end || choice == "0" {
+			return fmt.Errorf("已取消")
+		}
+		if choice == "" || choice == "cf" {
+			if os.Geteuid() != 0 {
+				return fmt.Errorf("Cloudflare 自动申请需要 root，请用 root 安装并运行 tl，或输入已有证书域名")
+			}
+			if _, err = os.Stat("/run/systemd/system"); err != nil {
+				return fmt.Errorf("Cloudflare 自动续签需要 systemd，请使用已有证书")
+			}
+			plan, err = cfWizard(in, cfHTTP)
+			if err != nil {
+				return err
+			}
+			domain = plan.host
+			cert = ""
+			listenDefault = "0.0.0.0"
+			if plan.ip.Is6() {
+				listenDefault = "::"
+			}
+			break
+		}
+		if !domainPattern.MatchString(choice) || len(choice) > 253 || strings.HasPrefix(choice, "-") {
+			fmt.Println("请填写域名，不需要 https:// 或端口")
+			continue
+		}
+		if choice != domain {
+			cert = ""
+			listenDefault = "0.0.0.0"
+		}
+		domain = choice
+		break
+	}
+	listen := in.get("监听 IP", listenDefault)
+	if ip := net.ParseIP(listen); ip == nil || ip.IsMulticast() || plan != nil && (ip.To4() != nil) != plan.ip.Is4() {
+		return fmt.Errorf("监听地址无效或与 DNS 地址族不匹配")
+	}
+	first := 9443
+	for _, entry := range c.Entries {
+		if entry.Port >= first && entry.Port < 65536-len(kinds) {
+			first = entry.Port + 1
+		}
+	}
+	start := in.num("起始端口（按选择顺序递增）", first)
 	if start < 1 || start > 65536-len(kinds) {
 		return fmt.Errorf("端口范围无效")
 	}
@@ -207,7 +269,14 @@ func batch(in *input, c *Config, core string) error {
 	if in.end || !strings.EqualFold(in.get("继续配置证书并创建以上节点？y/N", "n"), "y") {
 		return fmt.Errorf("已取消")
 	}
-	cert, key, err := certificate(in, domain)
+	switch {
+	case plan != nil:
+		cert, key, err = plan.issue(in)
+	case cert == "":
+		cert, key, err = certificate(in, domain)
+	default:
+		fmt.Println("复用证书", domain)
+	}
 	if err != nil {
 		return err
 	}
@@ -216,5 +285,14 @@ func batch(in *input, c *Config, core string) error {
 		i.Key = key
 		c.Entries = append(c.Entries, i)
 	}
-	return check(*c, core)
+	if err = check(*c, core); err != nil {
+		return err
+	}
+	if plan != nil {
+		if err = plan.publish(); err != nil {
+			return fmt.Errorf("证书已签发，添加 DNS 失败，未保存节点。请检查 %s 的解析和权限：%w", domain, err)
+		}
+		fmt.Println("Cloudflare 解析已创建", domain)
+	}
+	return nil
 }
