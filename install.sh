@@ -20,7 +20,7 @@ while (( $# )); do
   esac
 done
 [[ "$(uname -s)" == Linux ]] || { echo "仅支持 Linux。"; exit 1; }
-for c in uname sha256sum base64 gzip tar mktemp chmod mkdir mv cp install grep; do command -v "$c" >/dev/null || { echo "缺少系统工具: $c" >&2; exit 1; }; done
+for c in uname sha256sum base64 gzip tar mktemp chmod mkdir mv cp rm grep; do command -v "$c" >/dev/null || { echo "缺少系统工具: $c" >&2; exit 1; }; done
 case "$(uname -m)" in
   x86_64|amd64)
     arch=amd64
@@ -50256,7 +50256,7 @@ mkdir -p "$prefix" "$bin_dir"
 chmod 700 "$prefix"
 tmp="$(mktemp -d "$prefix/.install-XXXXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
-verify(){ printf '%s  %s\n' "$1" "$2" | sha256sum -c --status; }
+verify(){ printf '%s  %s\n' "$1" "$2" | sha256sum -c >/dev/null; }
 echo "架构: $arch · 版本: $version"
 "payload_$arch" > "$tmp/manager"
 verify "$manager_sha" "$tmp/manager" || { echo "管理器 SHA-256 校验失败"; exit 1; }

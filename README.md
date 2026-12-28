@@ -7,7 +7,7 @@
 在自己的 Linux 学习机（x86_64 / ARM64）上执行：
 
 ```bash
-f=$(mktemp) && curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/Lrexion/tunnellite/main/install.sh -o "$f" && echo "e2b2dac102d8d264e800dd97bedde0d78802dcab4f34d28ff77b6a27c58c9e82  $f" | sha256sum -c && bash "$f"
+f=$(mktemp) && curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/Lrexion/tunnellite/main/install.sh -o "$f" && echo "f7121fe9c5dbb683db4e8e1cad8a3421f724dacda5f0acf9682f4b91187842d1  $f" | sha256sum -c && bash "$f"
 ```
 
 无需 root、不会修改防火墙或 systemd、不自动打开通道。安装器下载固定版本官方核心并校验 SHA-256，按 CPU 选择预编译管理器。重装保留本地状态。安装后输入 `tl` 进入菜单（若 PATH 尚未包括用户 bin 目录，使用 `~/.local/bin/tl` 或执行 `export PATH="$HOME/.local/bin:$PATH"`）。升级不覆盖 v0.2 状态文件：旧记录没有 network 字段时仍按 TCP-only 解释。
@@ -34,6 +34,7 @@ f=$(mktemp) && curl -fsSL --proto '=https' --proto-redir '=https' https://raw.gi
 
 ## 验证状态
 
+- 安装器 BusyBox 兼容热修：使用通用的 sha256sum -c 校验，不再依赖 GNU --status；BusyBox 1.35.0 工具环境实测成功，损坏归档仍被拒绝。
 - Go 单元测试通过，包括非法配置拒绝、TCP/UDP/双类型映射、旧配置兼容和不匹配的出口拒绝。
 - 实际 CLI 创建 3 条入口、3 条出口，官方 sing-box 1.14.11 含 UDP 路由的配置 check 通过，脱敏、文件权限和冲突拒绝校验通过，见 config-test.txt。
 - 安装脚本在 Linux amd64 真实下载、校验、安装并启动数字菜单；v0.2→v0.3 实际升级保留状态，验证 tl 快捷命令；v0.2 损坏归档拒绝测试通过。ARM64 二进制已交叉编译，未在 ARM 设备测试。
